@@ -1,0 +1,23 @@
+[data-media-progressive] {
+    display: inline-grid;
+    max-width: 100%;
+    vertical-align: middle;
+}
+[data-media-progressive] > img {
+    grid-area: 1 / 1;
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+[data-media-progressive] > [data-media-placeholder] {
+    width: 100%;
+    height: 100%;
+    object-fit: fill;
+}
+[data-media-progressive] > [hidden] {
+    display: none;
+}
+[data-media-state="loading"] > img:not([data-media-placeholder]),
+[data-media-state="error"] > img:not([data-media-placeholder]) {
+    opacity: 0;
+}

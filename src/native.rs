@@ -1,0 +1,471 @@
+use crate::{
+    Border, Conversion, Error, Fit, ImageProcessor, Manipulation, OutputFormat, Result, Unit,
+};
+use std::{path::PathBuf, process::Command, time::Duration};
+
+/// Full ImageMagick manipulation engine. Requires a trusted ImageMagick 7 executable.
+/// Animated GIF/WebP and multi-page TIFF preserve frames, delays and loop metadata.
+pub struct NativeProcessor {
+    pub binary: PathBuf,
+    pub timeout: Duration,
+}
+impl Default for NativeProcessor {
+    fn default() -> Self {
+        Self {
+            binary: "magick".into(),
+            timeout: Duration::from_secs(60),
+        }
+    }
+}
+impl ImageProcessor for NativeProcessor {
+    fn supports(&self, mime: &str) -> bool {
+        matches!(
+            mime,
+            "image/jpeg"
+                | "image/png"
+                | "image/gif"
+                | "image/webp"
+                | "image/avif"
+                | "image/bmp"
+                | "image/tiff"
+        )
+    }
+    fn convert(&self, input: &[u8], mime: &str, conversion: &Conversion) -> Result<Vec<u8>> {
+        conversion.validate()?;
+        if !self.supports(mime) {
+            return Err(Error::Invalid("unsupported native raster format".into()));
+        }
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("source");
+        let output = directory
+            .path()
+            .join(format!("output.{}", conversion.format.extension()));
+        std::fs::write(&source, input)?;
+        let coder = match mime {
+            "image/jpeg" => "JPEG",
+            "image/png" => "PNG",
+            "image/gif" => "GIF",
+            "image/webp" => "WEBP",
+            "image/avif" => "AVIF",
+            "image/bmp" => "BMP",
+            "image/tiff" => "TIFF",
+            _ => unreachable!(),
+        };
+        let animated = matches!(
+            conversion.format,
+            OutputFormat::Gif | OutputFormat::Webp | OutputFormat::Tiff
+        );
+        let mut command = Command::new(&self.binary);
+        command
+            .args([
+                "-limit",
+                "memory",
+                "256MiB",
+                "-limit",
+                "map",
+                "512MiB",
+                "-limit",
+                "disk",
+                "1GiB",
+                "-limit",
+                "thread",
+                "1",
+                "-limit",
+                "width",
+                "32768",
+                "-limit",
+                "height",
+                "32768",
+                "-limit",
+                "list-length",
+                "256",
+            ])
+            .arg(format!(
+                "{coder}:{}{}",
+                source.display(),
+                if animated { "" } else { "[0]" }
+            ))
+            .args(["-coalesce", "-auto-orient", "-background", "none"]);
+        for (index, operation) in conversion.manipulations.iter().enumerate() {
+            match operation {
+                Manipulation::ConstrainedResize {
+                    width,
+                    height,
+                    preserve_aspect_ratio,
+                    do_not_upsize,
+                } => {
+                    crate::conversion::dimensions(*width, *height)?;
+                    let geometry = if *preserve_aspect_ratio {
+                        format!("{width}x{height}{}", if *do_not_upsize { ">" } else { "" })
+                    } else if *do_not_upsize {
+                        format!("%[fx:min(w,{width})]x%[fx:min(h,{height})]!")
+                    } else {
+                        format!("{width}x{height}!")
+                    };
+                    command.args(["-resize", &geometry]);
+                }
+                Manipulation::Resize { width, height, fit } => {
+                    crate::conversion::dimensions(*width, *height)?;
+                    resize(&mut command, &width.to_string(), &height.to_string(), *fit);
+                }
+                Manipulation::Width(width) => {
+                    crate::conversion::dimensions(*width, 1)?;
+                    command.args(["-resize", &width.to_string()]);
+                }
+                Manipulation::Height(height) => {
+                    crate::conversion::dimensions(1, *height)?;
+                    command.args(["-resize", &format!("x{height}")]);
+                }
+                Manipulation::Crop {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => {
+                    crate::conversion::dimensions(*width, *height)?;
+                    command.args(["-crop", &format!("{width}x{height}+{x}+{y}"), "+repage"]);
+                }
+                Manipulation::AlignedCrop {
+                    width,
+                    height,
+                    position,
+                } => {
+                    crate::conversion::dimensions(*width, *height)?;
+                    command.args([
+                        "-gravity",
+                        position.gravity(),
+                        "-crop",
+                        &format!("{width}x{height}+0+0"),
+                        "+repage",
+                        "-gravity",
+                        "NorthWest",
+                    ]);
+                }
+                Manipulation::FocalCrop {
+                    width,
+                    height,
+                    x,
+                    y,
+                } => {
+                    crate::conversion::dimensions(*width, *height)?;
+                    command.args(["-gravity","NorthWest","-crop",&format!("%[fx:min(w,{width})]x%[fx:min(h,{height})]+%[fx:max(0,min(w-{width},{x}-{width}/2))]+%[fx:max(0,min(h-{height},{y}-{height}/2))]"),"+repage"]);
+                }
+                Manipulation::Rotate90 => {
+                    command.args(["-rotate", "90"]);
+                }
+                Manipulation::Rotate180 => {
+                    command.args(["-rotate", "180"]);
+                }
+                Manipulation::Rotate270 => {
+                    command.args(["-rotate", "270"]);
+                }
+                Manipulation::FlipHorizontal => {
+                    command.arg("-flop");
+                }
+                Manipulation::FlipVertical => {
+                    command.arg("-flip");
+                }
+                Manipulation::Grayscale => {
+                    command.args(["-colorspace", "Gray", "-colorspace", "sRGB"]);
+                }
+                Manipulation::Brightness(value) => {
+                    range(*value as f32, -100., 100.)?;
+                    command.args(["-modulate", &(100 + value).to_string()]);
+                }
+                Manipulation::Contrast(value) => {
+                    range(*value, -100., 100.)?;
+                    command.args(["-brightness-contrast", &format!("1x{value}")]);
+                }
+                Manipulation::Blur(value) => {
+                    range(*value, 0., 100.)?;
+                    command.args(["-blur", &format!("{}x{}", 0.5 * value, 0.1 * value)]);
+                }
+                Manipulation::Gamma(value) => {
+                    range(*value, 0.1, 9.99)?;
+                    command.args(["-gamma", &value.to_string()]);
+                }
+                Manipulation::Colorize { red, green, blue } => {
+                    for (channel, value) in [("R", red), ("G", green), ("B", blue)] {
+                        range(*value, -100., 100.)?;
+                        let gamma = if *value > 0. {
+                            *value / 5.
+                        } else {
+                            (*value + 100.) / 100.
+                        };
+                        command.args([
+                            "-channel",
+                            channel,
+                            "-gamma",
+                            &gamma.to_string(),
+                            "+channel",
+                        ]);
+                    }
+                }
+                Manipulation::Sepia => {
+                    command.args([
+                        "-colorspace",
+                        "Gray",
+                        "-colorspace",
+                        "sRGB",
+                        "-modulate",
+                        "60",
+                        "-brightness-contrast",
+                        "1x20",
+                        "-channel",
+                        "R",
+                        "-gamma",
+                        "10",
+                        "-channel",
+                        "G",
+                        "-gamma",
+                        "7",
+                        "-channel",
+                        "B",
+                        "-gamma",
+                        "4",
+                        "+channel",
+                        "-modulate",
+                        "90",
+                        "-brightness-contrast",
+                        "1x10",
+                    ]);
+                }
+                Manipulation::SharpenAmount(value) => {
+                    range(*value, 0., 100.)?;
+                    command.args(["-unsharp", &format!("1x1+{}+0", value / 6.25)]);
+                }
+                Manipulation::Sharpen { sigma, threshold } => {
+                    range(*sigma, 0., 100.)?;
+                    command.args(["-unsharp", &format!("1x{sigma}+1+{threshold}")]);
+                }
+                Manipulation::Pixelate(size) => {
+                    if *size == 0 {
+                        return Err(Error::Invalid("pixel size must be positive".into()));
+                    }
+                    command.args([
+                        "-set",
+                        "option:media_w",
+                        "%w",
+                        "-set",
+                        "option:media_h",
+                        "%h",
+                        "-scale",
+                        &format!("%[fx:max(1,w/{size})]x%[fx:max(1,h/{size})]!"),
+                        "-scale",
+                        "%[media_w]x%[media_h]!",
+                    ]);
+                }
+                Manipulation::Background(color) => {
+                    command.args([
+                        "-background",
+                        &rgba(*color),
+                        "-alpha",
+                        "remove",
+                        "-alpha",
+                        "off",
+                    ]);
+                }
+                Manipulation::Canvas {
+                    width,
+                    height,
+                    position,
+                    relative,
+                    color,
+                } => {
+                    if width.unsigned_abs() > 32768 || height.unsigned_abs() > 32768 {
+                        return Err(Error::Invalid("canvas dimensions exceed limits".into()));
+                    }
+                    let axis = |value: i32, original: &str| {
+                        if *relative {
+                            format!(
+                                "%[fx:({original}{value:+})<=0?2*{original}{value:+}:{original}{value:+}]"
+                            )
+                        } else if value <= 0 {
+                            format!("%[fx:{original}{value:+}]")
+                        } else {
+                            value.to_string()
+                        }
+                    };
+                    let geometry = format!("{}x{}", axis(*width, "w"), axis(*height, "h"));
+                    command.args([
+                        "-background",
+                        &rgba(*color),
+                        "-gravity",
+                        position.gravity(),
+                        "-extent",
+                        &geometry,
+                        "-gravity",
+                        "NorthWest",
+                    ]);
+                }
+                Manipulation::Border { width, kind, color } => {
+                    crate::conversion::dimensions(*width, 1)?;
+                    match kind {
+                        Border::Expand => {
+                            command.args([
+                                "-bordercolor",
+                                &rgba(*color),
+                                "-border",
+                                &format!("{width}x{width}"),
+                            ]);
+                        }
+                        Border::Overlay => {
+                            command.args([
+                                "-shave",
+                                &format!("{width}x{width}"),
+                                "-bordercolor",
+                                &rgba(*color),
+                                "-border",
+                                &format!("{width}x{width}"),
+                            ]);
+                        }
+                        Border::Shrink => {
+                            command.args([
+                                "-set",
+                                "option:media_w",
+                                "%w",
+                                "-set",
+                                "option:media_h",
+                                "%h",
+                                "-resize",
+                                &format!("%[fx:w-2*{width}]x%[fx:h-2*{width}]"),
+                                "-background",
+                                &rgba(*color),
+                                "-gravity",
+                                "Center",
+                                "-extent",
+                                "%[media_w]x%[media_h]",
+                                "-gravity",
+                                "NorthWest",
+                            ]);
+                        }
+                    }
+                }
+                Manipulation::Watermark { bytes, x, y } => {
+                    let path = directory.path().join(format!("overlay-{index}"));
+                    std::fs::write(&path, bytes)?;
+                    command.arg("null:").arg("(").arg(path).arg(")").args([
+                        "-gravity",
+                        "NorthWest",
+                        "-geometry",
+                        &format!("{x:+}{y:+}"),
+                        "-compose",
+                        "over",
+                        "-layers",
+                        "composite",
+                    ]);
+                }
+                Manipulation::Insert(overlay) => {
+                    if overlay.alpha > 100 {
+                        return Err(Error::Invalid("watermark alpha exceeds 100".into()));
+                    }
+                    for (value, unit) in [
+                        (Some(overlay.x), overlay.padding_unit),
+                        (Some(overlay.y), overlay.padding_unit),
+                        (overlay.width, overlay.width_unit),
+                        (overlay.height, overlay.height_unit),
+                    ] {
+                        if value.is_some_and(|value| unit == Unit::Percent && value > 100) {
+                            return Err(Error::Invalid("watermark percentage exceeds 100".into()));
+                        }
+                    }
+                    let path = directory.path().join(format!("overlay-{index}"));
+                    std::fs::write(&path, &overlay.bytes)?;
+                    command.args([
+                        "-set",
+                        "option:media_w",
+                        "%w",
+                        "-set",
+                        "option:media_h",
+                        "%h",
+                    ]);
+                    command.arg("null:").arg("(").arg(path);
+                    let width = measure(overlay.width, overlay.width_unit, "w");
+                    let height = measure(overlay.height, overlay.height_unit, "h");
+                    if !width.is_empty() || !height.is_empty() {
+                        resize(&mut command, &width, &height, overlay.fit);
+                    }
+                    command
+                        .args([
+                            "-alpha",
+                            "on",
+                            "-channel",
+                            "A",
+                            "-evaluate",
+                            "multiply",
+                            &(f64::from(overlay.alpha) / 100.).to_string(),
+                            "+channel",
+                        ])
+                        .arg(")");
+                    let x = measure(Some(overlay.x), overlay.padding_unit, "w");
+                    let y = measure(Some(overlay.y), overlay.padding_unit, "h");
+                    command.args([
+                        "-gravity",
+                        overlay.position.gravity(),
+                        "-geometry",
+                        &format!("+{x}+{y}"),
+                        "-compose",
+                        "over",
+                        "-layers",
+                        "composite",
+                        "-gravity",
+                        "NorthWest",
+                    ]);
+                }
+            }
+        }
+        command
+            .args(["-quality", &conversion.quality.to_string()])
+            .arg(&output);
+        spatie_image_optimizer::run_command(
+            &mut command,
+            self.timeout,
+            &spatie_image_optimizer::DummyLogger,
+        )?;
+        crate::conversion::read_encoded(output)
+    }
+}
+fn resize(command: &mut Command, width: &str, height: &str, fit: Fit) {
+    let suffix = match fit {
+        Fit::Crop | Fit::Stretch => "!",
+        Fit::Fill => ">",
+        _ => "",
+    };
+    command.args(["-resize", &format!("{width}x{height}{suffix}")]);
+    if matches!(fit, Fit::Max | Fit::Fill) && !width.is_empty() && !height.is_empty() {
+        command.args([
+            "-gravity",
+            "Center",
+            "-extent",
+            &format!("{width}x{height}"),
+            "-gravity",
+            "NorthWest",
+        ]);
+    }
+}
+fn measure(value: Option<u32>, unit: Unit, axis: &str) -> String {
+    value
+        .map(|value| {
+            if unit == Unit::Percent {
+                format!("%[fx:{value}*%[media_{axis}]/100]")
+            } else {
+                value.to_string()
+            }
+        })
+        .unwrap_or_default()
+}
+fn rgba(color: [u8; 4]) -> String {
+    format!(
+        "#{:02x}{:02x}{:02x}{:02x}",
+        color[0], color[1], color[2], color[3]
+    )
+}
+fn range(value: f32, min: f32, max: f32) -> Result<()> {
+    if value.is_finite() && (min..=max).contains(&value) {
+        Ok(())
+    } else {
+        Err(Error::Invalid(format!(
+            "image parameter must be between {min} and {max}"
+        )))
+    }
+}

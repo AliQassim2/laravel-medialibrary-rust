@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo fmt --all -- --check
+cargo clippy --locked --all-features --all-targets -- -D warnings
+cargo test --locked --all-features --all-targets
+cargo test --locked --all-features --doc
+RUSTDOCFLAGS='-D warnings' cargo doc --locked --all-features --no-deps
+python3 scripts/check-docs.py
