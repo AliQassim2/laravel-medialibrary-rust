@@ -66,6 +66,8 @@ assert!(!media_item.has_custom_property("nested.does-not-exist"));
 assert_eq!(media_item.get_custom_property("nested.does-not-exist"), None);
 ```
 
+<a id="zip-file-folders"></a>
+
 ## ZIP File Folders
 
 The ZIP export stores all media files in the root folder of the ZIP file.

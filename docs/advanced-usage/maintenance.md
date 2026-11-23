@@ -44,6 +44,8 @@ cargo run --locked --features runtime --bin medialibrary -- --config app.json me
 
 All production maintenance requires `--force`. There is no interactive confirmation. Keep a storage/database backup and review the dry-run output before deletion.
 
+<a id="run-the-durable-worker"></a>
+
 ## Run the durable worker
 
 `media-library:work` processes committed immediate, queued and deferred outbox jobs. It finishes current work on an interrupt. Use a deployment supervisor to restart it; the executable is not a supervisor itself.

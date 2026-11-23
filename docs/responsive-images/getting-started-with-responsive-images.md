@@ -48,6 +48,8 @@ The `sizes` attribute requires a lot of work though: you'd need to co-ordinate b
 
 The media library starts with `sizes="100vw"`. Its browser module measures the rendered image and updates `sizes` to that width in viewport units. Making the browser wider can then load a larger version. Without JavaScript, the browser still loads the image.
 
+<a id="progressive-image-loading"></a>
+
 ### Progressive image loading
 
 When visiting a [Medium](https://medium.com/) blog you might have noticed (on a slower connection) that before a full image is displayed, a blurred version of the image is shown. The blurred image is replaced by a high res one as soon as that big version has been downloaded. The blurred image is actually a very tiny image that's being sized up.

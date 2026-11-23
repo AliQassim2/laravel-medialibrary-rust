@@ -56,6 +56,8 @@ Set `library.config.conversions_disk = Some("public".into())` to store generated
 
 If you are planning on working with image manipulations it's recommended to configure a queue on your server and specify it in the configuration. Conversions are queued by default. Run the [media worker](advanced-usage/maintenance.md#run-the-durable-worker) to process them. Set `library.config.queue_name` to choose a queue name.
 
+<a id="setting-up-optimization-tools"></a>
+
 ### Setting up optimization tools
 
 Media library will use these tools to [optimize converted images](converting-images/optimizing-converted-images.md) if they are present on your system: `jpegoptim`, `optipng`, `pngquant`, `svgo`, `gifsicle`, `cwebp` and `avifenc`.
