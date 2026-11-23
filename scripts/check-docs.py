@@ -4,15 +4,15 @@ from pathlib import Path
 import re
 
 root = Path(__file__).resolve().parents[1]
-library = (root / "src/lib.rs").read_text()
 pages = list((root / "docs").rglob("*.md"))
 for page in [root / "README.md", root / "COMPATIBILITY.md", *pages]:
     text = page.read_text()
     assert text.count("```") % 2 == 0, f"unbalanced fences: {page}"
     if page in pages:
         assert text.startswith("---\n") and "\ntitle:" in text.split("---")[1], page
-        if "```rust" in text:
-            assert page.relative_to(root).as_posix() in library, f"missing doctest: {page}"
+        for code in re.findall(r"```rust\n(.*?)```", text, re.S):
+            assert not re.search(r"^# |^fn ", code, re.M), f"test wrapper in guide: {page}"
+        assert not re.search(r"```rust[^\n]+", text), f"untested Rust fence: {page}"
     for target in re.findall(r"\]\(([^)]+)\)", text):
         if ":" in target or target.startswith("#"):
             continue

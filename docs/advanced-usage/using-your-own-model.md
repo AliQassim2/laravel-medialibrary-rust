@@ -3,7 +3,9 @@ title: Using your own model
 weight: 4
 ---
 
-A custom media type lets you add your own fields and methods. Embed `Media` in a serializable type:
+A custom model allows you to add your own methods and fields.
+
+The easiest way to use your own custom model is to embed the default `Media` type in a serializable type. Here's an example:
 
 ```rust
 use serde::{Deserialize, Serialize};
@@ -16,6 +18,10 @@ struct CreditedMedia {
     #[serde(default)]
     credit: String,
 }
+
+let mut media_item = library.find_as::<CreditedMedia>(id)?;
+media_item.credit = "Jane Doe".into();
+library.save_as(&mut media_item)?;
 ```
 
 Load it with `library.find_as::<CreditedMedia>(id)`. Change its fields and call `library.save_as(&mut media)` to save it. Custom fields are preserved when conversions or maintenance update the media record.

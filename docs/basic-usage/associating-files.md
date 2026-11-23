@@ -6,49 +6,37 @@ weight: 2
 You can associate a file with a model like this:
 
 ```rust
-use spatie_medialibrary::{MediaLibrary, ModelRef, Result};
-
-fn attach(library: &mut MediaLibrary<'_>, owner: &ModelRef) -> Result<()> {
-    library.add_media(owner, "image.jpg")?
-        .to_media_collection("default", None)?;
-    Ok(())
-}
+let your_model = your_models.find(1)?.unwrap().reference()?;
+library.add_media(&your_model, &path_to_file)?
+    .to_media_collection("default", None)?;
 ```
 
-The file will be associated with the model and moved to the configured disk.
+The file will now be associated with the `YourModel` instance and will be moved to the disk you've configured.
 
 If you want to copy the original file rather than move it, call `preserving_original`:
 
 ```rust
-# use spatie_medialibrary::{MediaLibrary, ModelRef, Result};
-# fn attach(library: &mut MediaLibrary<'_>, owner: &ModelRef) -> Result<()> {
-library.add_media(owner, "image.jpg")?
+library.add_media(&your_model, &path_to_file)?
     .preserving_original()
     .to_media_collection("default", None)?;
-# Ok(()) }
 ```
 
-You can also add a remote file:
+You can also add a remote file to the media library:
 
 ```rust
-# use spatie_medialibrary::{MediaLibrary, ModelRef, Result};
-# fn attach(library: &mut MediaLibrary<'_>, owner: &ModelRef) -> Result<()> {
-library.add_media_from_url(owner, "https://example.com/mountain.jpg")?
+let url = "https://medialibrary.spatie.be/assets/images/mountain.jpg";
+library.add_media_from_url(&your_model, url)?
     .to_media_collection("default", None)?;
-# Ok(()) }
 ```
 
-If the file already exists on a registered disk, use `add_media_from_disk`:
+If a file already exists on a storage disk, you can also add it to the media library:
 
 ```rust
-# use spatie_medialibrary::{MediaLibrary, ModelRef, Result};
-# fn attach(library: &mut MediaLibrary<'_>, owner: &ModelRef) -> Result<()> {
-library.add_media_from_disk(owner, "s3", "images/mountain.jpg")?
+library.add_media_from_disk(&your_model, "s3", "images/mountain.jpg")?
     .to_media_collection("default", None)?;
-# Ok(()) }
 ```
 
-When accepting uploads, [validate which files a collection accepts](../working-with-media-collections/defining-media-collections.md). For multipart uploads, extract an `Upload` with `http::upload`, then pass it to `add_media_from_upload`.
+The media library does not restrict what kinds of files may be uploaded or associated with models. If you are accepting file uploads from users, you should take steps to validate those uploads, to ensure you don't introduce security vulnerabilities into your project. You can [validate which files a collection accepts](../working-with-media-collections/defining-media-collections.md). For multipart uploads, extract an `Upload` with `http::upload`, then pass it to `add_media_from_upload`.
 
 ## Are you a visual learner?
 

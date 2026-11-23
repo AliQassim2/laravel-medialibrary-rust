@@ -3,19 +3,26 @@ title: Outputting media
 weight: 5
 ---
 
-Use `response` to send a media file to the browser:
+If you want to output your `media` instance to the browser, you may use the `response` method.
 
 ```rust
-use spatie_laravel_contracts::http::Response;
-use spatie_medialibrary::{MediaLibrary, Media, Result};
-
-fn download(library: &MediaLibrary<'_>, media: &Media) -> Result<Response> {
-    library.response(media, "", false)
-}
+let response = library.response(&media, "", false)?;
 ```
 
-Passing `false` sets `Content-Disposition: attachment` so the browser downloads the file. Pass `true` to display it inline.
+By passing `false`, your browser is instructed to download the file with the `attachment` Content-Disposition.
 
-Both responses stream the file. Pass a conversion name, such as `"thumb"`, instead of `""` to send a converted image.
+If you want to output your `media` instance to your browser, but want to inline render it, you may pass `true`.
+
+```rust
+let response = library.response(&media, "", true)?;
+```
+
+This instructs your browser to inline render the file by setting the Content-Disposition to `inline`. Both responses use a streaming adapter to ensure low memory usage.
+
+If you want to output a conversion of the media, pass the conversion name.
+
+```rust
+let response = library.response(&media, "thumb", true)?;
+```
 
 To choose an available conversion, check `has_generated_conversion` in your preferred order and pass the first generated name to `response`. Use `""` if none is ready.

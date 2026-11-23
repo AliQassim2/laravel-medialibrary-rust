@@ -3,32 +3,52 @@ title: Storing media specific manipulations
 weight: 3
 ---
 
-Sometimes one image needs a rotation that shouldn't apply to every image on a model. Use `with_manipulations` when adding that file:
+Imagine you need to apply a 90 degree rotation to a single image. So the rotation should be applied to one specific `Media` and not to all media linked to the given `your_model`.
+
+When adding an image to the media library, you can use `with_manipulations` to set any media specific manipulations.
+
+Here's a quick example:
 
 ```rust
-use spatie_medialibrary::{Manipulation, MediaLibrary, ModelRef, Result};
-
-fn rotate(library: &mut MediaLibrary<'_>, owner: &ModelRef) -> Result<()> {
-    library.add_media(owner, "image.jpg")?
-        .with_manipulations("thumb", vec![Manipulation::Rotate90])
-        .to_media_collection("images", None)?;
-    Ok(())
-}
+library.add_media(&your_model, &path_to_file)?
+    .with_manipulations("thumb", vec![Manipulation::Rotate90])
+    .to_media_collection("images", None)?;
 ```
 
-The rotation runs before the manipulations defined on the `thumb` conversion.
+The package will regenerate all files (conversions) using the saved manipulation as the first manipulation when creating each derived image.
 
-You can also change manipulations on an existing media record:
+You can also apply media specific manipulations to an existing `Media` instance.
 
 ```rust
-use spatie_medialibrary::{Manipulation, MediaLibrary, Media, Result};
-
-fn rotate(library: &mut MediaLibrary<'_>, media: &mut Media) -> Result<()> {
-    media.manipulations.insert("thumb".into(), vec![Manipulation::Rotate90]);
-    library.save(media)
-}
+let mut media_items = library.get_media(&your_model, "images")?;
+media_items[0].manipulations.insert("thumb".into(), vec![Manipulation::Rotate90]);
+library.save(&mut media_items[0])?;
 ```
 
-Saving schedules the registered conversions again. Register the model's current conversion definitions in the process making the change.
+First the rotation will be applied for this specific media item, then the other manipulations you specified in the `thumb` conversion. Register the model's current conversion definitions in the process making the change.
 
-Chain `with_manipulations` calls to change several conversions. Use `"*"` to apply a manipulation to every conversion of that media item. Wildcard manipulations run first, followed by named media manipulations and then the conversion's own manipulations.
+Of course you can also set media specific manipulations for multiple conversions in one go:
+
+```rust
+library.add_media(&your_model, &path_to_file)?
+    .with_manipulations("thumb", vec![Manipulation::Rotate90])
+    .with_manipulations("otherConversion", vec![Manipulation::Rotate90])
+    .to_media_collection("images", None)?;
+```
+
+You can avoid having to add all these manipulation keys by using a wildcard. Manipulations of the wildcard will be added to each conversion of the media.
+
+```rust
+library.add_media(&your_model, &path_to_file)?
+    .with_manipulations("*", vec![Manipulation::Rotate90])
+    .to_media_collection("images", None)?;
+```
+
+You can also combine wildcard manipulations with one for a specific conversion. The wildcard manipulations will always be performed before the conversion specific ones.
+
+```rust
+library.add_media(&your_model, &path_to_file)?
+    .with_manipulations("*", vec![Manipulation::Rotate90])
+    .with_manipulations("thumb", vec![Manipulation::Grayscale])
+    .to_media_collection("images", None)?;
+```

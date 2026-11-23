@@ -3,25 +3,24 @@ title: Rendering media
 weight: 5
 ---
 
-If your media is an image, use `img` to render it:
+If your `media` instance concerns an image, you can render it in a view.
 
 ```rust
-use spatie_medialibrary::{MediaLibrary, Media, Result};
-
-fn render(library: &MediaLibrary<'_>, media: &Media) -> Result<String> {
-    library.img(media, "", &[])
-}
+let html = library.img(&media, "", &[])?;
 ```
 
-This returns an `img` tag whose `src` points to the original file. Pass `"thumb"` instead of `""` to render a conversion.
+This will output an `img` tag with a `src` attribute that contains a URL to the media.
 
-Add extra attributes with the final argument:
+You can also render an `img` for a conversion.
 
 ```rust
-# use spatie_medialibrary::{MediaLibrary, Media, Result};
-# fn render(library: &MediaLibrary<'_>, media: &Media) -> Result<String> {
-library.img(media, "thumb", &[("class", "thumbnail"), ("loading", "lazy")])
-# }
+let html = library.img(&media, "thumb", &[])?;
+```
+
+You can add extra attributes with the final argument.
+
+```rust
+let html = library.img(&media, "", &[("class", "my-class"), ("loading", "lazy")])?;
 ```
 
 Build conditional class names in your view before passing them. Use CSS classes rather than inline styles.

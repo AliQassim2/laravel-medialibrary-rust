@@ -3,7 +3,7 @@ title: Base installation
 weight: 4
 ---
 
-Add the package to your application's `Cargo.toml`:
+Media Library can be installed via Cargo. Add the package to your application's `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -34,7 +34,6 @@ let owner = ModelRef::new("Article", 42);
 let media = library.add_media_from_string(&owner, "hello")
     .to_media_collection("documents", None)?;
 assert_eq!(library.download(&media, "")?.bytes, b"hello");
-# Ok::<(), spatie_medialibrary::Error>(())
 ```
 
 ## Publishing the config file
@@ -45,19 +44,23 @@ The default disk is `public`, the maximum file size is 10 MiB, conversions are q
 
 ## Adding a media disk
 
-Register a disk in `Storage` before constructing the library. To use it for all media, set `library.config.disk` to its name. Add its local storage directory to `.gitignore` so uploaded files don't end up in your repository.
+By default, the media library will store its files on the `public` disk. If you want a dedicated disk you should register it in `Storage` before constructing the library.
+
+Don't forget to `.gitignore` the directory of your configured disk, so the files won't end up in your git repo.
+
+To store all media on that disk by default, you should set `library.config.disk` to the name of the disk you added.
 
 Set `library.config.conversions_disk = Some("public".into())` to store generated images on a different disk. With `None`, they stay on the original's disk. See [working with multiple filesystems](advanced-usage/working-with-multiple-filesystems.md).
 
 ## Setting up a queue
 
-Conversions are queued by default. Run the [media worker](advanced-usage/maintenance.md#run-the-durable-worker) to process them. Set `library.config.queue_name` to choose a queue name.
+If you are planning on working with image manipulations it's recommended to configure a queue on your server and specify it in the configuration. Conversions are queued by default. Run the [media worker](advanced-usage/maintenance.md#run-the-durable-worker) to process them. Set `library.config.queue_name` to choose a queue name.
 
 ### Setting up optimization tools
 
-Install the tools for the formats you want to [optimize](converting-images/optimizing-converted-images.md): `jpegoptim`, `optipng`, `pngquant`, `svgo`, `gifsicle`, `cwebp` and `avifenc`.
+Media library will use these tools to [optimize converted images](converting-images/optimizing-converted-images.md) if they are present on your system: `jpegoptim`, `optipng`, `pngquant`, `svgo`, `gifsicle`, `cwebp` and `avifenc`.
 
-On Ubuntu, the native packages are:
+Here's how to install the native optimizers on Ubuntu:
 
 ```sh
 sudo apt install jpegoptim optipng pngquant gifsicle webp libavif-bin

@@ -3,15 +3,15 @@ title: Using your own width calculator
 weight: 2
 ---
 
-When generating images for a `srcset`, the media library calculates a set of target widths.
+When generating images to be used in a `srcset`, the media library will calculate a set of target widths. The type responsible for generating the target widths can be registered with `library.width_calculator(...)`.
 
 ### The default calculator
 
-`FileSizeOptimizedWidthCalculator` predicts widths where each file will be about 70% of the previous file's size. It stops when the predicted file size is below 10 KiB or the width is below 20 pixels. Larger images will have more variations.
+The default width calculator shipped with the media library is named `FileSizeOptimizedWidthCalculator`. This type uses an algorithm which produces widths of which it is predicted that each one results in a file being ±70% of the filesize of the previous variation. The calculator will keep generating variations until the predicted file size is lower than 10 KiB or the target width is less than 20 pixels. So for an image with large dimensions the media library will generate more variations than for an image with smaller dimensions.
 
 ### Using your own width calculator
 
-Implement `WidthCalculator` and pass it to `library.width_calculator(...)`. Return positive widths no larger than the source image, without duplicates:
+In most cases the default `FileSizeOptimizedWidthCalculator` will generate pretty good results. But if for some reason you need to customize the behaviour you can implement your own `WidthCalculator` and pass it to `library.width_calculator(...)`. Return positive widths no larger than the source image, without duplicates:
 
 ```rust
 use spatie_medialibrary::WidthCalculator;

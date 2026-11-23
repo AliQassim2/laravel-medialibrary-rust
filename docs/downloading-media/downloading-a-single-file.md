@@ -3,15 +3,10 @@ title: Downloading a single file
 weight: 1
 ---
 
-Return a media response from your download handler:
+You can download a single media file by returning a response from your download handler:
 
 ```rust
-use spatie_laravel_contracts::http::Response;
-use spatie_medialibrary::{MediaLibrary, Media, Result};
-
-fn download(library: &MediaLibrary<'_>, media: &Media) -> Result<Response> {
-    library.response(media, "", false)
-}
+let response = library.response(&media, "", false)?;
 ```
 
 The response instructs the browser to download the file using its filename and MIME type. It streams the file rather than loading it all into memory.

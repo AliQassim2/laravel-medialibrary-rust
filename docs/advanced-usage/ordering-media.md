@@ -3,19 +3,19 @@ title: Ordering media
 weight: 6
 ---
 
-By default, files are returned from oldest to newest using `order_column`. Each new file receives the next order value in its owner's collection.
+This package has a built-in feature to help you order the media in your project. By default, all inserted media items are arranged in order by their time of creation (from the oldest to the newest) using the `order_column` column of the `media` table.
 
-Reorder media by passing IDs in the desired order:
+You can easily reorder a list of media by calling `set_new_order`:
 
 ```rust
-use spatie_medialibrary::{MediaLibrary, ModelRef, Result};
-
-fn reorder(library: &mut MediaLibrary<'_>, owner: &ModelRef) -> Result<()> {
-    library.set_new_order(owner, &[11, 2, 26], 1)?;
-    Ok(())
-}
+library.set_new_order(&your_model, &[11, 2, 26], 1)?;
 ```
 
 The first ID gets the starting order, the next gets that order plus one, and so on. Media not listed keep their current order.
 
-You can also set `media.order_column = 10` and call `library.save(&mut media)`, or use `set_order(10)` while adding a file.
+Of course, you can also manually change the value of the `order_column`.
+
+```rust
+media.order_column = 10;
+library.save(&mut media)?;
+```

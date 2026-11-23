@@ -3,13 +3,10 @@ title: Customizing the rendered HTML
 weight: 3
 ---
 
-Use `img` to render an image with the necessary `src`, `srcset` and `alt` attributes. Pass extra attributes to customize the output:
+Whenever you use a `media` instance as output with `img`, the media library will generate an `img` tag with the necessary `src`, `srcset` and `alt` attributes. You can customize the rendered output by passing extra attributes:
 
 ```rust
-# use spatie_medialibrary::{MediaLibrary, Media, Result};
-# fn render(library: &MediaLibrary<'_>, media: &Media) -> Result<()> {
-let html = library.img(media, "thumb", &[("loading", "lazy"), ("class", "thumbnail")])?;
-# Ok(()) }
+let html = library.img(&media, "thumb", &[("loading", "lazy"), ("class", "thumbnail")])?;
 ```
 
 The media name supplies the alt text. Images with a placeholder also have a `data-media-progressive` wrapper and an aria-hidden placeholder image.

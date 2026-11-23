@@ -5,15 +5,17 @@ weight: 11
 
 ### Naming original and conversion files
 
-Original files keep their filename. Use `using_file_name` to choose another name when adding a file, or `rename_media` to rename an existing file and its conversions.
+By default, all original files will retain the original name.
 
-Converted files use this format:
+All converted files will be named in this format:
 
 ```text
 {original-stem}-{conversion}.{extension}
 ```
 
-To change it, implement `FileNamer` and register it with `library.file_namer(...)`:
+Use `using_file_name` to choose another name when adding a file, or `rename_media` to rename an existing file and its conversions.
+
+If you want to use a different formatting to name your converted files, you can implement your own `FileNamer` and register it with `library.file_namer(...)`:
 
 ```rust
 use spatie_medialibrary::{FileNamer, Media};
@@ -31,7 +33,7 @@ Override `download_file_name` to choose names inside ZIP downloads. Return a fil
 
 ### Naming responsive image files
 
-Responsive files use the conversion name, media UUID and dimensions:
+By default, all responsive image files will be named in this format:
 
 ```text
 {conversion-or-original}-{uuid}-{width}x{height}.jpg

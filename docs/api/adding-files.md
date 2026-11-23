@@ -3,19 +3,16 @@ title: Adding files
 weight: 1
 ---
 
-Pick a starting method, optionally add middle methods, and finish with a finishing method. For example:
+Adding a file to the media library is easy. Just pick one of the starting methods, optionally add some of the middle methods and finish with a finishing method. All start and middle methods are chainable.
+
+For example:
 
 ```rust
 use serde_json::json;
-use spatie_medialibrary::{MediaLibrary, ModelRef, Result};
-
-fn add(library: &mut MediaLibrary<'_>, owner: &ModelRef) -> Result<()> {
-    library.add_media(owner, "image.jpg")?
-        .with_custom_properties(json!({"primaryColor": "red"}))
-        .preserving_original()
-        .to_media_collection("images", None)?;
-    Ok(())
-}
+library.add_media(&your_model, &path_to_file)?
+    .with_custom_properties(json!({"mime-type": "image/jpeg"}))
+    .preserving_original()
+    .to_media_collection("default", None)?;
 ```
 
 The headings below use the PHP method names for reference. Rust calls use snake_case and take an explicit owner.
@@ -28,7 +25,9 @@ The headings below use the PHP method names for reference. Rust calls use snake_
 
 ### addMediaFromUrl
 
-`library.add_media_from_url(owner, url)?` downloads an HTTP(S) URL. For authentication, register a [custom downloader](../advanced-usage/using-a-custom-media-downloader.md). Read the [URL security requirements](../../COMPATIBILITY.md#intentional-safety-differences) before accepting user-supplied URLs.
+This method only accepts URLs that start with `http://` or `https://`.
+
+Call `library.add_media_from_url(owner, url)?` to add a remote file. For authentication, register a [custom downloader](../advanced-usage/using-a-custom-media-downloader.md). Read the [URL security requirements](../../COMPATIBILITY.md#intentional-safety-differences) before accepting user-supplied URLs.
 
 ### addMediaFromDisk
 
@@ -43,15 +42,9 @@ Extract an upload with `http::upload(request, field, maximum)` from the HTTP ada
 For multiple uploads, loop over the upload values supplied by your HTTP layer. Finish one adder before starting the next:
 
 ```rust
-use spatie_laravel_contracts::http::Upload;
-use spatie_medialibrary::{MediaLibrary, ModelRef, Result};
-
-fn add(library: &mut MediaLibrary<'_>, owner: &ModelRef, uploads: Vec<Upload>) -> Result<()> {
-    for upload in uploads {
-        library.add_media_from_upload(owner, upload)?
-            .to_media_collection("images", None)?;
-    }
-    Ok(())
+for upload in uploads {
+    library.add_media_from_upload(&your_model, upload)?
+        .to_media_collection("images", None)?;
 }
 ```
 
@@ -65,11 +58,25 @@ Use the same loop with all uploads extracted by your HTTP layer. There is no glo
 
 ### addMediaFromString
 
-`library.add_media_from_string(owner, "my string")` uses `text.txt` as its filename. Change it with `using_file_name`.
+The file will be named 'text.txt' by default. A specific file name can be set using `using_file_name`.
+
+```rust
+library.add_media_from_string(&your_model, "my string")
+    .using_file_name("custom-filename.txt")
+    .to_media_collection("default", None)?;
+```
 
 ### addMediaFromStream
 
-`library.add_media_from_stream(owner, "file.txt", reader)?` reads from any `Read` implementation. Supply the filename explicitly.
+Add a file to the media library from a stream. Supply the filename explicitly:
+
+```rust
+library.add_media_from_stream(&your_model, "text.txt", stream)?
+    .using_file_name("custom-filename.txt")
+    .to_media_collection("default", None)?;
+```
+
+The stream can be any `Read` implementation.
 
 For bytes already in memory, use `library.add_media_from_bytes(owner, "file.txt", bytes)`.
 

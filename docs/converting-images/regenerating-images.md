@@ -3,33 +3,37 @@ title: Regenerating images
 weight: 4
 ---
 
-Changing a conversion definition does not update images that were already generated. Regenerate them with the maintenance command:
+When you change a conversion on your model, all images that were previously generated will not be updated automatically. You can regenerate your images via the maintenance command.
 
 ```sh
 medialibrary --config app.json media-library:regenerate
 ```
 
-To regenerate images for a single model, pass its kind or morph alias:
+If you only want to regenerate the images for a single model, you can specify it as a parameter:
 
 ```sh
 medialibrary --config app.json media-library:regenerate Article
 ```
 
-Pass IDs to regenerate specific media:
+When using a morph map, you should use the name of the morph.
+
+If you only want to regenerate images for a few specific media items, you can pass their IDs using the `--ids` option:
 
 ```sh
 medialibrary --config app.json media-library:regenerate --ids 1,2,3
 ```
 
-Use `--only` to select conversions:
+If you only want to regenerate images for one or many specific conversions, you can use the `--only` option:
 
 ```sh
 medialibrary --config app.json media-library:regenerate --only thumb,preview
 ```
 
-Use `--only-missing` to skip conversions already marked generated, or `--with-responsive-images` to regenerate responsive images too.
+If you only want to regenerate missing images, you can use the `--only-missing` option.
 
-To start at an ID, use `--starting-from-id`. Add `--exclude-starting-id` to start after it:
+If you want to force responsive images to be regenerated, you can use the `--with-responsive-images` option.
+
+If you want to regenerate images starting at a specific ID (inclusive), you can use the `--starting-from-id` option. You can also start after the provided ID by also passing the `--exclude-starting-id` option:
 
 ```sh
 medialibrary --config app.json media-library:regenerate Article --starting-from-id 100 --exclude-starting-id

@@ -3,27 +3,41 @@ title: Consuming events
 weight: 8
 ---
 
-The media library fires events your application can listen for.
+The media library will fire the following events that your handlers can listen for:
 
 ### MediaHasBeenAddedEvent
 
-Listen for `media.added`. Its payload contains the saved `Media` record.
+This event is fired after a file has been saved to disk.
+
+Listen for `media.added`; its payload contains the `Media` object of which the file has been stored.
 
 ### ConversionWillStartEvent
 
-Listen for `media.conversion_will_start`. Its payload contains the `media` and the `conversion` about to run.
+This event is fired right before a conversion will start.
+
+Listen for `media.conversion_will_start`. Its payload contains two properties:
+
+- `media`: the `Media` object of which a conversion will be started.
+- `conversion`: the `Conversion` that will start.
 
 ### ConversionHasBeenCompletedEvent
 
-Listen for `media.conversion_completed`. Its payload contains the `media` and the completed `conversion`.
+This event is fired when a conversion has been completed.
+
+Listen for `media.conversion_completed`. Its payload contains two properties:
+
+- `media`: the `Media` object of which a conversion has been completed.
+- `conversion`: the `Conversion` that has just been completed.
 
 ### CollectionHasBeenClearedEvent
+
+This event will be fired after a collection has been cleared.
 
 Listen for `media.collection_cleared`. Its payload identifies the owner, collection and any excluded media IDs.
 
 ## Sample usage
 
-Register a listener before constructing the library. This one logs the path of each added file:
+First you must create a listener. Here's one that will log the paths of added media. Register it before constructing the library:
 
 ```rust
 use spatie_laravel_contracts::Events;

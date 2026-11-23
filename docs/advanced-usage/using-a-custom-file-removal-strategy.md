@@ -3,11 +3,11 @@ title: Using a custom file removal strategy
 weight: 5
 ---
 
-The default `ExactFileRemover` deletes the original, conversions and responsive images recorded for a media item. It leaves other files in the directory alone.
+By default, files will be stored inside a directory that uses the `id` of its `Media` object as a name. The default `ExactFileRemover` works by locating the exact path of the image and conversions, and explicitly removing those files only, instead of purging a base directory.
 
 ### Extending file remover functionality
 
-Implement `FileRemover` to remove extra files, such as an application sidecar:
+You may create your own custom file remover by implementing the `FileRemover` trait. For example, this also removes an application sidecar:
 
 ```rust
 use spatie_medialibrary::{ExactFileRemover, FileRemover, Media, Result, Storage};

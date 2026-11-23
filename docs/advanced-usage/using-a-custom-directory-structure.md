@@ -3,7 +3,7 @@ title: Using a custom directory structure
 weight: 5
 ---
 
-By default, each file is stored in a directory named after its media ID. Converted images go in `conversions`, and responsive images go in `responsive-images`:
+By default, files will be stored inside a directory that uses the `id` of its `Media` object as a name. Converted images will be stored inside a directory named `conversions`. Responsive images go in `responsive-images`:
 
 ```text
 1/photo.jpg
@@ -12,9 +12,9 @@ By default, each file is stored in a directory named after its media ID. Convert
 2/photo.jpg
 ```
 
-Separate directories allow different media items to have the same filename.
+Putting files inside their own folders guarantees that files with the same name can be added without any problems.
 
-To change this structure, implement `PathGenerator`:
+To override this default folder structure, implement the `PathGenerator` trait:
 
 ```rust
 use spatie_medialibrary::{Media, PathGenerator};
@@ -32,7 +32,7 @@ Register it with `library.path_generator(UuidPaths)`. Override `conversions_dire
 
 ### Model-specific Custom Path Generators
 
-Use `media.owner.kind` inside your generator to choose a directory structure for each model kind.
+You can use `media.owner.kind` inside your generator to choose a directory structure for each model kind. This allows you to customize the directory structure on a per-model basis.
 
 ### Defining a Custom Path Generator Inside a Model or Service Provider
 

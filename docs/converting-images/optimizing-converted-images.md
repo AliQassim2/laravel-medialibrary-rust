@@ -3,9 +3,9 @@ title: Optimizing converted images
 weight: 3
 ---
 
-The media library runs converted images through a chain of image optimization tools to reduce their size. Your original files are not modified.
+The media library will shave off some kilobytes of the converted images by running them through a chain of various image optimization tools.
 
-To skip optimization for a conversion, use `non_optimized`:
+The optimization will only be applied on converted images, the package will not modify your original files. If you want to avoid optimization of a conversion just tack `non_optimized` to the conversion.
 
 ```rust
 use spatie_medialibrary::Conversion;
@@ -16,7 +16,7 @@ let thumb = Conversion::new("thumb")
 assert!(!thumb.optimize);
 ```
 
-The package uses JpegOptim, Pngquant, Optipng, SVGO, Gifsicle, Cwebp and Avifenc when available. See [installation](../installation-setup.md#setting-up-optimization-tools) for the required programs.
+The package will use these optimizers if they are present on your system: JpegOptim, Pngquant, Optipng, SVGO, Gifsicle, Cwebp and Avifenc. Head over to [the installation page](../installation-setup.md#setting-up-optimization-tools) to learn how to install these.
 
 ## Are you a visual learner?
 
@@ -24,18 +24,33 @@ Watch the [video course](https://spatie.be/courses/discovering-laravel-media-lib
 
 ## Which tools will do what?
 
+The package will automatically decide which tools to use on a particular image.
+
 ### JPGs
 
-JpegOptim limits quality to 85%, strips metadata and makes JPEGs progressive.
+JPGs will be made smaller by running them through [JpegOptim](http://freecode.com/projects/jpegoptim). These options are used:
+
+- `-m85`: limits quality to 85%.
+- `--strip-all`: this strips out all text information such as comments and EXIF data.
+- `--all-progressive`: this will make sure the resulting image is a progressive one, meaning it can be downloaded using multiple passes of progressively higher details.
 
 ### PNGs
 
-Pngquant reduces the palette. Optipng then applies lossless compression with optimization level 2 and non-interlaced output.
+PNGs will be made smaller by running them through two tools. The first one is [Pngquant 2](https://pngquant.org/), a lossy PNG compressor. We set no extra options, their defaults are used. After that we run the image through a second one: [Optipng](http://optipng.sourceforge.net/). These options are used:
+
+- `-i0`: this will result in a non-interlaced, progressive scanned image.
+- `-o2`: this sets the optimization level to two (multiple IDAT compression trials).
 
 ### SVGs
 
-SVGO removes unnecessary SVG data. Check optimized SVGs before using them; changes can affect how an image renders.
+SVGs will be minified by [SVGO](https://github.com/svg/svgo). SVGO's installed default configuration is used.
+
+Please be aware that SVGO can break your SVG. You'll find more info on that in this [excellent blogpost](https://www.sarasoueidan.com/blog/svgo-tools/) by [Sara Soueidan](https://twitter.com/SaraSoueidan).
 
 ### GIFs
 
-Gifsicle uses `-O3` for its highest optimization level. WebP and AVIF files use Cwebp and Avifenc respectively.
+GIFs will be optimized by [Gifsicle](http://www.lcdf.org/gifsicle/). These options will be used:
+
+- `-O3`: this sets the optimization level to Gifsicle's maximum, which produces the slowest but best results.
+
+WebP and AVIF files use Cwebp and Avifenc respectively.

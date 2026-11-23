@@ -3,21 +3,34 @@ title: Retrieving converted images
 weight: 2
 ---
 
-Pass the conversion name when retrieving a URL or path:
+You can retrieve the URL or path to a converted image by specifying the conversion name in the `get_url`, `get_temporary_url` and `get_path` functions:
 
 ```rust
-use spatie_medialibrary::{MediaLibrary, Media, Result};
-
-fn retrieve(library: &MediaLibrary<'_>, media: &Media) -> Result<()> {
-    let url = library.get_url(media, "thumb")?;
-    let (disk, key) = library.get_path(media, "thumb")?;
-    let temporary_url = library.get_temporary_url(media, "thumb", 1_900_000_000)?;
-    Ok(())
-}
+let media_items = library.get_media(&your_model, "images")?;
+let url = library.get_url(&media_items[0], "thumb")?;
+let (disk, key) = library.get_path(&media_items[0], "thumb")?;
+let temporary_url = library.get_temporary_url(&media_items[0], "thumb", 1_900_000_000)?;
 ```
 
-To retrieve the first image in a collection, use `get_first_media_url(owner, "images", "thumb")`. There is also a `get_first_media_path` method.
+Because retrieving a URL for the first media item in a collection is such a common scenario, the `get_first_media_url` convenience method is provided. The arguments are the owner, the name of the collection and the name of a conversion. There's also a `get_first_media_path` variant that returns a disk name and relative key.
 
-Queued conversions may not be available yet. Check `media.has_generated_conversion("thumb")`, then re-query the media after the worker has finished.
+```rust
+let url_to_first_list_image = library.get_first_media_url(&your_model, "images", "thumb")?;
+let path_to_first_list_image = library.get_first_media_path(&your_model, "images", "thumb")?;
+```
 
-To fall back to another conversion or the original file, pass an ordered list to `get_available_url(&media, &["small", "medium", "large"])`. It returns the first generated conversion's URL, or the original URL if none has been generated.
+If a conversion is queued, a file may not exist yet on the generated URL. You can check if the conversion has been created using the `has_generated_conversion` method on a media item.
+
+```rust
+let media_items = library.get_media(&your_model, "images")?;
+let generated = media_items[0].has_generated_conversion("thumb");
+```
+
+If a conversion does not exist, you might want to fall back to another conversion or even the original file. This can be achieved using the `get_available_url` method. It accepts an array of conversion names. It will return the URL of the first conversion that has been generated and is available. If none of the provided conversions have been generated yet, then it will use the URL of the original file.
+
+```rust
+let media_items = library.get_media(&your_model, "images")?;
+let url = library.get_available_url(&media_items[0], &["small", "medium", "large"])?;
+```
+
+Temporary URLs require a disk that supports signing. `get_path` returns a disk name and relative key rather than an absolute local path. Reload the media after a worker has finished to see its new conversion status.
