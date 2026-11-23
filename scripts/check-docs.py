@@ -12,7 +12,7 @@ for page in [root / "README.md", root / "COMPATIBILITY.md", *pages]:
     if page in pages:
         assert text.startswith("---\n") and "\ntitle:" in text.split("---")[1], page
         if "```rust" in text:
-            assert str(page.relative_to(root)) in library, f"missing doctest: {page}"
+            assert page.relative_to(root).as_posix() in library, f"missing doctest: {page}"
     for target in re.findall(r"\]\(([^)]+)\)", text):
         if ":" in target or target.startswith("#"):
             continue
