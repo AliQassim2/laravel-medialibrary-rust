@@ -23,4 +23,4 @@ Run `./.agents/setup`, then `./scripts/check` for rustfmt, strict Clippy, tests,
 
 For dependency advisories, install `cargo-audit` with `cargo install cargo-audit --locked` and run `cargo audit --file Cargo.lock`.
 
-The optional `runtime` feature builds the [maintenance and worker executable](docs/advanced-usage/maintenance.md). See [runtime contracts](FRAMEWORK-ADDITIONS.md) for HTTP, cloud disks, model hooks and queue adapters, and [compatibility](COMPATIBILITY.md) for integration and safety differences.
+The optional `runtime` feature builds the [maintenance and worker executable](docs/advanced-usage/maintenance.md). See [runtime contracts](FRAMEWORK-ADDITIONS.md) for HTTP, cloud disks, model hooks and queue adapters, and [parity](PARITY.md) for integration and safety differences.

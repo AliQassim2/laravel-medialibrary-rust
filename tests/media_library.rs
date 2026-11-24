@@ -151,7 +151,7 @@ fn originals_conversions_and_metadata_survive_reopening_real_storage() -> Result
             entry.starts_with("https://cdn.test/derived/1/responsive-images/"),
             "{entry}"
         );
-        assert!(entry.contains("?v=1700000002 "), "{entry}");
+        assert!(entry.contains("?v=1700000003 "), "{entry}");
     }
     let id = media.id;
     drop(library);
@@ -598,6 +598,75 @@ fn manipulation_order_and_fit_modes_have_distinct_observable_results() -> Result
         &Conversion::new("oriented").format(OutputFormat::Png),
     )?;
     assert_eq!(image::load_from_memory(&output)?.dimensions(), (30, 90));
+    Ok(())
+}
+
+#[test]
+fn disk_ingestion_does_not_delete_an_original_already_at_its_destination() -> Result<()> {
+    let mut database = database();
+    let events = LocalEvents::default();
+    let mut disk = MemoryDisk::default();
+    disk.put("1/existing.txt", b"keep these bytes")?;
+    let mut storage = Storage::new();
+    storage.add("public", &mut disk);
+    let mut library = MediaLibrary::new(&mut database, &events, &FixedClock, storage);
+    let media = library
+        .add_media_from_disk(&owner(), "public", "1/existing.txt")?
+        .to_media_collection("files", None)?;
+    assert_eq!(library.download(&media, "")?.bytes, b"keep these bytes");
+    Ok(())
+}
+
+#[test]
+fn responsive_regeneration_invalidates_versioned_urls_even_with_a_fixed_clock() -> Result<()> {
+    let mut database = database();
+    let events = LocalEvents::default();
+    let directory = tempfile::tempdir()?;
+    let mut disk = LocalDisk::new(directory.path(), Some("https://cdn.test".into()))?;
+    let mut storage = Storage::new();
+    storage.add("public", &mut disk);
+    let mut library = MediaLibrary::new(&mut database, &events, &FixedClock, storage);
+    library.config.version_urls = true;
+    let media = library
+        .add_media_from_bytes(&owner(), "image.png", png())
+        .to_media_collection("photos", None)?;
+    library.generate_responsive_images(media.id, "")?;
+    let before = library.find(media.id)?;
+    let srcset = library.srcset(&before, "")?;
+    library.generate_responsive_images(media.id, "")?;
+    let after = library.find(media.id)?;
+    assert!(after.updated_at > before.updated_at);
+    assert_ne!(library.srcset(&after, "")?, srcset);
+    Ok(())
+}
+
+#[test]
+fn external_worker_cannot_consume_jobs_inside_an_application_transaction() -> Result<()> {
+    use spatie_laravel_standin::queue::SqliteQueue;
+    let directory = tempfile::tempdir()?;
+    let mut queue = SqliteQueue::open(directory.path().join("queue.sqlite"))?;
+    queue.push(
+        "media",
+        spatie_laravel_contracts::Job {
+            name: "media.event".into(),
+            payload: json!({"name":"test.event","payload":null}),
+        },
+    )?;
+    let mut database = database();
+    let events = LocalEvents::default();
+    let mut disk = MemoryDisk::default();
+    database.transaction(&mut |database| {
+        let mut storage = Storage::new();
+        storage.add("public", &mut disk);
+        let mut library = MediaLibrary::new(database, &events, &FixedClock, storage);
+        assert!(library.work_next(&mut queue, 120, 30, 3).is_err());
+        Ok(())
+    })?;
+    let mut storage = Storage::new();
+    storage.add("public", &mut disk);
+    let mut library = MediaLibrary::new(&mut database, &events, &FixedClock, storage);
+    assert!(library.work_next(&mut queue, 120, 30, 3)?);
+    assert!(!library.work_next(&mut queue, 120, 30, 3)?);
     Ok(())
 }
 

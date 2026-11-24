@@ -1101,6 +1101,11 @@ impl<'a> MediaLibrary<'a> {
         retry_delay: u64,
         max_attempts: u32,
     ) -> Result<bool> {
+        if self.database.in_transaction() {
+            return Err(Error::Invalid(
+                "workers cannot run inside an application transaction".into(),
+            ));
+        }
         let now = self.clock.now().as_secs();
         let Some(reserved) = queue.reserve(&self.config.queue_name, now, lease_seconds)? else {
             return Ok(false);
@@ -1386,6 +1391,7 @@ impl<'a> MediaLibrary<'a> {
             .transpose()?;
         let storage = &mut self.storage;
         let queue = outbox_name(Scheduling::Immediate, &self.config.queue_name);
+        let now = self.clock.now().as_secs();
         self.database.transaction(&mut |database| {
             let row = database
                 .find("media", id)?
@@ -1424,6 +1430,7 @@ impl<'a> MediaLibrary<'a> {
             latest.revision = latest.revision.checked_add(1).ok_or_else(|| {
                 spatie_laravel_contracts::Error::Invalid("revision overflow".into())
             })?;
+            latest.updated_at = now.max(latest.updated_at.saturating_add(1));
             database.update("media", id, &attributes(&latest).map_err(framework_error)?)?;
             let files: Vec<_> = old
                 .into_iter()
@@ -1722,12 +1729,6 @@ impl<'b, 'a> FileAdder<'b, 'a> {
             updated_at: now,
         };
         let jobs = library.conversion_jobs(&media, self.responsive || options.responsive)?;
-        let source_cleanup =
-            if self.preserve || (self.source.is_none() && self.disk_source.is_none()) {
-                None
-            } else {
-                Some(serde_json::to_value((&self.source, &self.disk_source))?)
-            };
         let queue_name = library.config.queue_name.clone();
         let storage = &mut library.storage;
         let generator = &library.path_generator;
@@ -1752,8 +1753,11 @@ impl<'b, 'a> FileAdder<'b, 'a> {
                 &attributes(&media).map_err(framework_error)?,
             )?;
             DatabaseQueue::new(database).push(&outbox_name(Scheduling::Immediate, &queue_name), Job { name: "media.event".into(), payload: serde_json::to_value(Event { name: "media.added".into(), payload: serde_json::to_value(&media)? })? })?;
-            if let Some(cleanup) = &source_cleanup {
-                DatabaseQueue::new(database).push(&outbox_name(Scheduling::Immediate, &queue_name), Job { name: "media.source_cleanup".into(), payload: cleanup.clone() })?;
+            let disk_source = self.disk_source.as_ref().filter(|(disk, path)| {
+                *disk != media.disk || *path != media.original_path
+            });
+            if !self.preserve && (self.source.is_some() || disk_source.is_some()) {
+                DatabaseQueue::new(database).push(&outbox_name(Scheduling::Immediate, &queue_name), Job { name: "media.source_cleanup".into(), payload: serde_json::to_value((&self.source, disk_source))? })?;
             }
             for (scheduling, job) in &jobs {
                 let mut job = job.clone();

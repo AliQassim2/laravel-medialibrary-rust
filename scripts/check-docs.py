@@ -5,7 +5,7 @@ import re
 
 root = Path(__file__).resolve().parents[1]
 pages = list((root / "docs").rglob("*.md"))
-for page in [root / "README.md", root / "COMPATIBILITY.md", *pages]:
+for page in [root / "README.md", root / "PARITY.md", root / "COMPATIBILITY.md", *pages]:
     text = page.read_text()
     assert text.count("```") % 2 == 0, f"unbalanced fences: {page}"
     if page in pages:
