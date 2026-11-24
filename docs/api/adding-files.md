@@ -15,29 +15,29 @@ library.add_media(&your_model, &path_to_file)?
     .to_media_collection("default", None)?;
 ```
 
-The headings below use the PHP method names for reference. Rust calls use snake_case and take an explicit owner.
+File adders take an explicit owner and are completed by choosing a media collection.
 
 ## Starting methods
 
-### addMedia
+### add_media
 
 `library.add_media(owner, path)?` adds a local file. The source is removed after the original has been stored. Use `preserving_original` to keep it.
 
-### addMediaFromUrl
+### add_media_from_url
 
 This method only accepts URLs that start with `http://` or `https://`.
 
-Call `library.add_media_from_url(owner, url)?` to add a remote file. For authentication, register a [custom downloader](../advanced-usage/using-a-custom-media-downloader.md). Read the [URL security requirements](https://github.com/spatie/laravel-medialibrary-rust/blob/main/COMPATIBILITY.md#intentional-safety-differences) before accepting user-supplied URLs.
+Call `library.add_media_from_url(owner, url)?` to add a remote file. For authentication, register a [custom downloader](../advanced-usage/using-a-custom-media-downloader.md). Read the [URL security requirements](../storage-and-delivery.md#paths-urls-and-html) before accepting user-supplied URLs.
 
-### addMediaFromDisk
+### add_media_from_disk
 
 `library.add_media_from_disk(owner, "s3", "incoming/photo.jpg")?` adds a file from a registered disk. Use `preserving_original` to leave the source on that disk.
 
-### addMediaFromRequest
+### add_media_from_upload
 
 Extract an upload with `http::upload(request, field, maximum)` from the HTTP adapter, then call `library.add_media_from_upload(owner, upload)?`. The upload parser consumes the request body.
 
-### addMultipleMediaFromRequest
+### Multiple uploads
 
 For multiple uploads, loop over the upload values supplied by your HTTP layer. Finish one adder before starting the next:
 
@@ -48,15 +48,15 @@ for upload in uploads {
 }
 ```
 
-### addAllMediaFromRequest
+### All request uploads
 
 Use the same loop with all uploads extracted by your HTTP layer. There is no global current-request accessor.
 
-### addMediaFromBase64
+### add_media_from_base64
 
 `library.add_media_from_base64(owner, "image.png", encoded)?` accepts base64 text or a base64 data URI. Configure accepted MIME types on the destination collection.
 
-### addMediaFromString
+### add_media_from_string
 
 The file will be named 'text.txt' by default. A specific file name can be set using `using_file_name`.
 
@@ -66,7 +66,7 @@ library.add_media_from_string(&your_model, "my string")
     .to_media_collection("default", None)?;
 ```
 
-### addMediaFromStream
+### add_media_from_stream
 
 Add a file to the media library from a stream. Supply the filename explicitly:
 
@@ -80,33 +80,25 @@ The stream can be any `Read` implementation.
 
 For bytes already in memory, use `library.add_media_from_bytes(owner, "file.txt", bytes)`.
 
-### copyMedia
+### Copying media
 
 `library.copy_media(owner, path)?` adds a local file without removing its source.
 
 ## Middle methods
 
-### preserveOriginal
+### preserving_original
 
 `adder.preserving_original()` keeps the source file after adding it.
 
-### usingName
+### using_name
 
 `adder.using_name("My photo")` sets the media name.
 
-### setName
-
-Use `using_name`; Rust has no separate alias.
-
-### usingFileName
+### using_file_name
 
 `adder.using_file_name("photo.jpg")` sets the filename stored on disk.
 
-### setFileName
-
-Use `using_file_name`; Rust has no separate alias.
-
-### withCustomProperties
+### with_custom_properties
 
 `adder.with_custom_properties(json!({"primaryColor": "red"}))` stores custom metadata. See [using custom properties](../advanced-usage/using-custom-properties.md).
 
@@ -114,10 +106,10 @@ You can also add custom headers, media-specific manipulations, a conversions dis
 
 ## Finishing methods
 
-### toMediaCollection
+### to_media_collection
 
 `adder.to_media_collection("default", None)?` stores the file and returns a `Media`. Pass a disk as the second argument to override the collection's disk.
 
-### toMediaCollectionOnCloudDisk
+### Selecting a cloud disk
 
 Pass the registered cloud disk explicitly: `adder.to_media_collection("default", Some("s3"))?`.

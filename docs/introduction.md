@@ -36,10 +36,6 @@ let media = library.get_first_media(&your_model, "images")?.unwrap();
 let url = library.get_url(&media, "thumb")?;
 ```
 
-## Are you a visual learner?
-
-We've recorded [a video course](https://spatie.be/courses/discovering-laravel-media-library) on how to use this package. The videos use PHP; the concepts apply here too.
-
 ## We have badges!
 
-The package is MIT licensed. See [requirements](requirements.md) for supported Rust versions and [compatibility](https://github.com/spatie/laravel-medialibrary-rust/blob/main/COMPATIBILITY.md) for integration and safety differences.
+The package is MIT licensed. See [requirements](requirements.md) and [storage and delivery guarantees](storage-and-delivery.md).

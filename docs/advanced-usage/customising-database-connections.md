@@ -11,4 +11,4 @@ Pass the database connection to `MediaLibrary::new`. To store media in a tenant 
 
 Use the same connection for the owner and its media when their changes should share a transaction. The connection is passed explicitly; it is not selected from a property on the owner.
 
-After an outer transaction commits, call `dispatch_outbox` or let the worker deliver its jobs. See [transaction guarantees](https://github.com/spatie/laravel-medialibrary-rust/blob/main/COMPATIBILITY.md#memory-concurrency-and-failure-guarantees) for rollback and file cleanup.
+After an outer transaction commits, call `dispatch_outbox` or let the worker deliver its jobs. See [transaction guarantees](../storage-and-delivery.md#transactions-and-retries) for rollback and file cleanup.

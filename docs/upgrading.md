@@ -3,4 +3,4 @@ title: Upgrading
 weight: 5
 ---
 
-Back up records and files before upgrading. Review [compatibility](https://github.com/spatie/laravel-medialibrary-rust/blob/main/COMPATIBILITY.md#integration-differences-and-verification-limits) before migrating an application from PHP; its media table cannot be used unchanged.
+Back up records and files before upgrading. Existing media tables require an explicit schema and data migration. Review [application integration](storage-and-delivery.md#application-integration) and verify representative rows and files before importing production data.

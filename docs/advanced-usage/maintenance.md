@@ -56,4 +56,4 @@ cargo run --locked --features runtime --bin medialibrary -- --config app.json me
 
 `--once` attempts one available job; `--stop-when-empty` drains available work. `--max-jobs`, `--max-time` in seconds and `--sleep-ms` bound process lifetime and idle waits. Failed attempts are delayed and eventually remain in the database for inspection with `DatabaseQueue::failed`. Completed jobs are acknowledged by their reservation attempt.
 
-Set the lease longer than complete processing, including native programs and uploads. See [delivery and failure guarantees](https://github.com/spatie/laravel-medialibrary-rust/blob/main/COMPATIBILITY.md#memory-concurrency-and-failure-guarantees) before deploying a worker.
+Set the lease longer than complete processing, including native programs and uploads. See [delivery and failure guarantees](../storage-and-delivery.md#transactions-and-retries) before deploying a worker.

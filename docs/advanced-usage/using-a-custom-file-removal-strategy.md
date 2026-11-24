@@ -26,4 +26,4 @@ Register it with `library.file_remover(SidecarRemover)`.
 
 ### Here to help
 
-Use `ExactFileRemover` for shared directories as well as the default per-media directories. You don't need a separate remover to avoid deleting neighboring files. See [cleanup guarantees](https://github.com/spatie/laravel-medialibrary-rust/blob/main/COMPATIBILITY.md#memory-concurrency-and-failure-guarantees) when implementing retries.
+Use `ExactFileRemover` for shared directories as well as the default per-media directories. You don't need a separate remover to avoid deleting neighboring files. See [cleanup guarantees](../storage-and-delivery.md#transactions-and-retries) when implementing retries.
