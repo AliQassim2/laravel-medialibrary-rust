@@ -16,5 +16,10 @@ for page in [root / "README.md", root / "PARITY.md", root / "COMPATIBILITY.md", 
     for target in re.findall(r"\]\(([^)]+)\)", text):
         if ":" in target or target.startswith("#"):
             continue
-        assert (page.parent / target.split("#")[0]).exists(), f"broken link: {page}: {target}"
+        destination = (page.parent / target.split("#")[0]).resolve()
+        assert destination.exists(), f"broken link: {page}: {target}"
+        if page in pages:
+            assert destination.is_relative_to(root / "docs"), (
+                f"Use a GitHub blob/main URL outside docs/: {page}: {target}"
+            )
 print(f"Checked {len(pages)} guide pages, local links and executable Markdown coverage")

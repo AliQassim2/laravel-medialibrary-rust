@@ -42,4 +42,4 @@ We've recorded [a video course](https://spatie.be/courses/discovering-laravel-me
 
 ## We have badges!
 
-The package is MIT licensed. See [requirements](requirements.md) for supported Rust versions and [compatibility](../COMPATIBILITY.md) for integration and safety differences.
+The package is MIT licensed. See [requirements](requirements.md) for supported Rust versions and [compatibility](https://github.com/spatie/laravel-medialibrary-rust/blob/main/COMPATIBILITY.md) for integration and safety differences.

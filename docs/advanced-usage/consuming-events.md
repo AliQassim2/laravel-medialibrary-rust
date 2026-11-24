@@ -53,4 +53,4 @@ events.listen("media.added", Arc::new(|event| {
 }));
 ```
 
-The library also emits `media.deleted` and `media.responsive_images_generated`. Events saved inside a transaction are delivered after commit, through `dispatch_outbox` or the worker. See [delivery guarantees](../../COMPATIBILITY.md#memory-concurrency-and-failure-guarantees) when a listener has external side effects.
+The library also emits `media.deleted` and `media.responsive_images_generated`. Events saved inside a transaction are delivered after commit, through `dispatch_outbox` or the worker. See [delivery guarantees](https://github.com/spatie/laravel-medialibrary-rust/blob/main/COMPATIBILITY.md#memory-concurrency-and-failure-guarantees) when a listener has external side effects.

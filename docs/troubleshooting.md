@@ -9,4 +9,4 @@ An unsupported source type is stored without derived images. Register an appropr
 
 `disk does not support public URLs` is expected for private disks. Supply a URL/signing adapter rather than making the disk public as a workaround.
 
-An error after the original is committed can leave the media record present. Look up the record and retry its conversion by ID. Do not blindly repeat ingestion. See the [failure boundaries](../COMPATIBILITY.md).
+An error after the original is committed can leave the media record present. Look up the record and retry its conversion by ID. Do not blindly repeat ingestion. See the [failure boundaries](https://github.com/spatie/laravel-medialibrary-rust/blob/main/COMPATIBILITY.md).

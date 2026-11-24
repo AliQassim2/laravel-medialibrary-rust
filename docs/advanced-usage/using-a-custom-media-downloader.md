@@ -25,4 +25,4 @@ impl Downloader for FixtureDownloader {
 }
 ```
 
-The library still checks the resulting file against its size and collection rules. See [URL security](../../COMPATIBILITY.md#intentional-safety-differences) before accepting user-supplied URLs.
+The library still checks the resulting file against its size and collection rules. See [URL security](https://github.com/spatie/laravel-medialibrary-rust/blob/main/COMPATIBILITY.md#intentional-safety-differences) before accepting user-supplied URLs.

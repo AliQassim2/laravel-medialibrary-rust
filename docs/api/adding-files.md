@@ -27,7 +27,7 @@ The headings below use the PHP method names for reference. Rust calls use snake_
 
 This method only accepts URLs that start with `http://` or `https://`.
 
-Call `library.add_media_from_url(owner, url)?` to add a remote file. For authentication, register a [custom downloader](../advanced-usage/using-a-custom-media-downloader.md). Read the [URL security requirements](../../COMPATIBILITY.md#intentional-safety-differences) before accepting user-supplied URLs.
+Call `library.add_media_from_url(owner, url)?` to add a remote file. For authentication, register a [custom downloader](../advanced-usage/using-a-custom-media-downloader.md). Read the [URL security requirements](https://github.com/spatie/laravel-medialibrary-rust/blob/main/COMPATIBILITY.md#intentional-safety-differences) before accepting user-supplied URLs.
 
 ### addMediaFromDisk
 

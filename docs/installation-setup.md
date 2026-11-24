@@ -72,4 +72,4 @@ Install SVGO separately with `npm install -g svgo` if you use SVG optimization.
 
 ## Installing Media Library Pro
 
-[Media Library Pro](https://medialibrary.pro) is a separate PHP add-on. Its upload components aren't included in this crate. See [compatibility](../COMPATIBILITY.md#integration-differences-and-verification-limits).
+[Media Library Pro](https://medialibrary.pro) is a separate PHP add-on. Its upload components aren't included in this crate. See [compatibility](https://github.com/spatie/laravel-medialibrary-rust/blob/main/COMPATIBILITY.md#integration-differences-and-verification-limits).
