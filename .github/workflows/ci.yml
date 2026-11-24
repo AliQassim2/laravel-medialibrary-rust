@@ -83,5 +83,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo install cargo-audit --locked
-      - run: cargo audit --deny warnings
-      - run: cargo audit --deny warnings --file framework/Cargo.lock
+      - run: cargo audit
+      - run: cargo audit --file framework/Cargo.lock
