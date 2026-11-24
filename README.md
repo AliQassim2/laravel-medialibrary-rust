@@ -1,6 +1,30 @@
 # Media Library for Rust
 
+[![Tests](https://img.shields.io/github/actions/workflow/status/spatie/laravel-medialibrary-rust/ci.yml?branch=main&style=flat-square)](https://github.com/spatie/laravel-medialibrary-rust/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE.md)
+
 Associate files with application models. Store originals on named disks, generate image conversions, and retrieve ordered media through an explicit repository.
+
+## Support us
+
+[<img src="https://spatie.be/github-ad-image/laravel-medialibrary.jpg" alt="Support Spatie's open source work" width="419px" />](https://spatie.be/github-ad-click/laravel-medialibrary)
+
+We invest a lot of resources into creating [best in class open source packages](https://spatie.be/open-source). You can support us by [buying one of our paid products](https://spatie.be/open-source/support-us).
+
+We highly appreciate you sending us a postcard from your hometown, mentioning which of our package(s) you are using. You'll find our address on [our contact page](https://spatie.be/about-us). We publish all received postcards on [our virtual postcard wall](https://spatie.be/open-source/postcards).
+
+## Installation
+
+Requires Rust 1.89 or newer. This package is not published to crates.io. Use a local path dependency:
+
+```toml
+[dependencies]
+spatie-medialibrary = { path = "../laravel-medialibrary-rust" }
+```
+
+See [installation and setup](docs/installation-setup.md).
+
+## Usage
 
 ```rust
 use spatie_medialibrary::{Collection, Conversion, Fit, ModelRef};
@@ -17,10 +41,35 @@ Start with [installation](docs/installation-setup.md), [associating files](docs/
 
 Rust 2024, MSRV 1.89, MIT. No PHP runtime is required. Native optimization tools are optional. PDF/SVG/video generators require external programs or a custom image processor.
 
-## Development
+## Testing
 
 Run `./.agents/setup`, then `./scripts/check` for rustfmt, strict Clippy, tests, executable Markdown and warning-free API docs. Run `cargo test --locked --test image_operations --test native_generators -- --ignored` after installing the native programs. Check the bundled runtime with `./framework/scripts/check`.
 
 For dependency advisories, install `cargo-audit` with `cargo install cargo-audit --locked` and run `cargo audit --file Cargo.lock`.
 
 The optional `runtime` feature builds the [maintenance and worker executable](docs/advanced-usage/maintenance.md). See [runtime contracts](FRAMEWORK-ADDITIONS.md) for HTTP, cloud disks, model hooks and queue adapters, and [parity](PARITY.md) for integration and safety differences.
+
+See [all quality checks](docs/testing.md).
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/).
+
+Using an AI coding agent? Load Apollo's [rust-best-practices skill](https://github.com/apollographql/skills/tree/main/skills/rust-best-practices) when writing or reviewing code in this package.
+
+## Security Vulnerabilities
+
+Report vulnerabilities privately using the instructions in [SECURITY.md](SECURITY.md).
+
+## Credits
+
+- [Freek Van der Herten](https://github.com/freekmurze)
+- [All contributors](https://github.com/spatie/laravel-medialibrary-rust/graphs/contributors)
+
+## License
+
+The MIT License (MIT). See [LICENSE.md](LICENSE.md).

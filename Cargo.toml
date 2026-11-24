@@ -5,6 +5,12 @@ edition = "2024"
 rust-version = "1.89"
 license = "MIT"
 description = "Associate files and image conversions with application models"
+authors = ["Spatie <info@spatie.be>"]
+repository = "https://github.com/spatie/laravel-medialibrary-rust"
+documentation = "https://github.com/spatie/laravel-medialibrary-rust/tree/main/docs"
+readme = "README.md"
+keywords = ["spatie", "media", "images"]
+categories = ["multimedia::images"]
 publish = false
 
 [features]
