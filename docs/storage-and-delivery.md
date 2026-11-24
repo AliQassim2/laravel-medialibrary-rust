@@ -9,6 +9,8 @@ File, stream, URL, base64 and disk ingestion spool to private temporary files. L
 
 Raster transforms require decoded image memory. The default decoder limits axes to 32,768 pixels, total pixels to 64 million and decoder allocation to 256 MiB. Native output reads stop at 256 MiB plus one byte. Native tools receive limits and deadlines, but these are not process-wide memory limits or an OS sandbox. Isolate native tools when processing hostile content.
 
+<a id="paths-urls-and-html"></a>
+
 ## Paths, URLs and HTML
 
 Storage keys reject absolute paths, traversal, backslashes, colons and control characters, including keys returned by custom strategies. File names cannot contain directories. Safe spaces and `#` are preserved and encoded in URLs. Custom path strategies must give different media distinct output keys.
@@ -16,6 +18,8 @@ Storage keys reject absolute paths, traversal, backslashes, colons and control c
 The default downloader accepts HTTP(S) without embedded credentials, verifies TLS, times out after 30 seconds and stops at the configured size limit plus one byte. It is not SSRF protection: it does not block private addresses or redirects to them. Implement a custom `Downloader` for authentication and network allowlists.
 
 Generated HTML escapes values and rejects event handlers, invalid attribute names, inline `style` and overrides of `src`, `srcset`, `alt` and `sizes`. Use `class`, `loading` and `data-*` for customization, or render a trusted template explicitly. ZIP prefixes reject traversal and absolute paths. Response headers reject control characters and encode attachment filenames.
+
+<a id="transactions-and-retries"></a>
 
 ## Transactions and retries
 
@@ -26,6 +30,8 @@ Media rows, retention decisions, events and serialized jobs share one SQL transa
 SQL and external disks do not share a distributed transaction. A rollback after a file write can leave an unreferenced file. A disk failure during multi-file deletion can leave partial cleanup. Direct deletion preserves the record on cleanup failure; transactional deletion and retention keep a durable cleanup job. Removal uses exact persisted keys, never recursive removal of a shared directory. Empty directories can remain.
 
 Reconcile only explicit package-owned prefixes with writers stopped. Never infer ownership of a shared disk root. Conversion or event failure after ingestion does not roll back the original. Retry by existing media ID rather than repeating ingestion.
+
+<a id="application-integration"></a>
 
 ## Application integration
 
