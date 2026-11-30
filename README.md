@@ -43,6 +43,8 @@ Register `MediaServiceProvider` in your real application, configure its database
 
 Rust 2024, MSRV 1.99, MIT. Native optimization tools are optional. PDF/SVG/video generators require external programs or a custom image processor.
 
+Still-image resizing and encoding use the published `spatie-image = 1.0.0` crate. The native processor retains advanced effects and animation support. See [conversion behavior](docs/converting-images/defining-conversions.md#image-engine) for fit mappings and encoding details.
+
 ## Testing
 
 Run `./.agents/setup`, then `./scripts/check` for rustfmt, strict Clippy, tests, executable Markdown and warning-free API docs. Integration tests boot real applications, migrate file-backed SQLite, write real storage files, execute the native worker and reopen persisted records. Run `cargo test --locked --test image_operations --test native_generators -- --ignored` after installing the native programs.

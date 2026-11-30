@@ -27,7 +27,8 @@ tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread"] }
 tokio-util = { version = "0.7", features = ["io"] }
 futures-util = "0.3"
 clap = { version = "4", features = ["derive"] }
-spatie-image-optimizer = { git = "https://github.com/spatie/image-optimizer-rust", rev = "50a3f3db6817a1abed311f1c444c43ad38a55179" }
+spatie-image = { version = "1.0.0", features = ["avif"] }
+spatie-image-optimizer = "1.0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

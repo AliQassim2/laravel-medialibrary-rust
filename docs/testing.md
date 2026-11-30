@@ -9,6 +9,8 @@ Integration tests create real applications with `MediaServiceProvider`, a file-b
 
 Coverage includes real owners and delete hooks, restart persistence, conversion output, cleanup, transaction rollback, events, revision conflicts, rename rollback, collections, ordering, ZIP contents, responsive variants and scoped cleanup. Markdown examples also run in the real framework.
 
+Raster tests exercise the published image engine with upscaling/downscaling fit mappings, transparent canvases, ordered crop/rotate/resize operations, JPEG transparency flattening and quality boundaries. Existing queued conversion and responsive-image tests use the same engine against real database records and storage files. Native tests also check animation frame content, timing and loop counts.
+
 Native conversion tests require ImageMagick 7, Poppler and FFmpeg:
 
 ```sh

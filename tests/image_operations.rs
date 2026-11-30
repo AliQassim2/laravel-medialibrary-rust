@@ -192,6 +192,80 @@ fn fit_modes_follow_reference_size_and_canvas_rules() -> Result<()> {
         if fit == Fit::Fill {
             assert_eq!(*image.get_pixel(40, 40), Rgba([200, 0, 10, 255]));
         }
+        let smaller = RasterProcessor.convert(
+            &input,
+            "image/png",
+            &Conversion::new("smaller")
+                .fit(fit, 40, 40)
+                .format(OutputFormat::Png),
+        )?;
+        let smaller = image::load_from_memory(&smaller)?.to_rgba8();
+        assert_eq!(
+            smaller.dimensions(),
+            if fit == Fit::Contain {
+                (40, 20)
+            } else {
+                (40, 40)
+            }
+        );
+        if matches!(fit, Fit::Crop | Fit::Stretch) {
+            assert!(smaller.get_pixel(10, 15)[0] > 150);
+            assert!(smaller.get_pixel(30, 15)[2] > 100);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn raster_pipeline_applies_manipulations_in_definition_order() -> Result<()> {
+    let bytes = RasterProcessor.convert(
+        &source(),
+        "image/png",
+        &Conversion::new("ordered")
+            .manual_crop(40, 20, 20, 10)
+            .manipulation(Manipulation::Rotate90)
+            .width(10)
+            .format(OutputFormat::Png),
+    )?;
+    let image = image::load_from_memory(&bytes)?.to_rgba8();
+    assert_eq!(image.dimensions(), (10, 20));
+    assert!(image.get_pixel(5, 1)[0] > 150);
+    assert_eq!(*image.get_pixel(5, 15), Rgba([10, 80, 150, 255]));
+    Ok(())
+}
+
+#[test]
+fn raster_encoding_flattens_jpeg_transparency_and_validates_quality() -> Result<()> {
+    let image = RgbaImage::from_pixel(24, 16, Rgba([200, 10, 20, 0]));
+    let mut input = Cursor::new(Vec::new());
+    image.write_to(&mut input, ImageFormat::Png)?;
+    for quality in [1, 100] {
+        let bytes = RasterProcessor.convert(
+            input.get_ref(),
+            "image/png",
+            &Conversion::new("jpeg").quality(quality),
+        )?;
+        assert_eq!(image::guess_format(&bytes)?, ImageFormat::Jpeg);
+        let image = image::load_from_memory(&bytes)?.to_rgb8();
+        assert_eq!(image.dimensions(), (24, 16));
+        assert!(
+            image
+                .get_pixel(12, 8)
+                .0
+                .iter()
+                .all(|channel| *channel > 245)
+        );
+    }
+    for quality in [0, 101] {
+        assert!(
+            RasterProcessor
+                .convert(
+                    input.get_ref(),
+                    "image/png",
+                    &Conversion::new("invalid").quality(quality),
+                )
+                .is_err()
+        );
     }
     Ok(())
 }

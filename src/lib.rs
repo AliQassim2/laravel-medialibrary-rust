@@ -42,6 +42,8 @@ pub enum Error {
     #[error(transparent)]
     Image(#[from] image::ImageError),
     #[error(transparent)]
+    ImageProcessing(#[from] spatie_image::Error),
+    #[error(transparent)]
     Base64(#[from] base64::DecodeError),
     #[error(transparent)]
     Zip(#[from] zip::result::ZipError),

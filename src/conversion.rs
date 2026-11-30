@@ -1,6 +1,7 @@
 use crate::{Error, Result};
-use image::{DynamicImage, ImageDecoder, ImageFormat, imageops::FilterType};
+use image::{DynamicImage, ImageDecoder, ImageFormat};
 use serde::{Deserialize, Serialize};
+use spatie_image::{Image, ImageExt};
 use std::io::Cursor;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -418,7 +419,7 @@ impl Conversion {
     }
     pub(crate) fn validate(&self) -> Result<()> {
         crate::storage::validate_file_name(&self.name)?;
-        if self.quality > 100
+        if !(1..=100).contains(&self.quality)
             || self.pdf_page == 0
             || !self.video_second.is_finite()
             || self.video_second < 0.
@@ -485,14 +486,9 @@ impl ImageProcessor for RasterProcessor {
         for manipulation in &conversion.manipulations {
             image = apply(image, manipulation)?;
         }
-        let mut output = Cursor::new(Vec::new());
-        if conversion.format == OutputFormat::Jpeg {
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, conversion.quality)
-                .encode_image(&image.to_rgb8())?;
-        } else {
-            image.write_to(&mut output, conversion.format.image_format())?;
-        }
-        Ok(output.into_inner())
+        Ok(Image::from(image)
+            .quality(conversion.quality)?
+            .encode(conversion.format.image_format())?)
     }
 }
 
@@ -562,37 +558,31 @@ fn apply(image: DynamicImage, manipulation: &Manipulation) -> Result<DynamicImag
                 height
             };
             if preserve_aspect_ratio {
-                image.resize(width, height, FilterType::Lanczos3)
+                image.fit(
+                    spatie_image::Fit::Contain,
+                    width,
+                    height,
+                    image::Rgba([0; 4]),
+                )?
             } else {
-                image.resize_exact(width, height, FilterType::Lanczos3)
+                image.fit(
+                    spatie_image::Fit::Stretch,
+                    width,
+                    height,
+                    image::Rgba([0; 4]),
+                )?
             }
         }
         Manipulation::Resize { width, height, fit } => {
             dimensions(width, height)?;
-            match fit {
-                Fit::Contain => image.resize(width, height, FilterType::Lanczos3),
-                Fit::Max | Fit::Fill => {
-                    let resized = if fit == Fit::Fill {
-                        image.resize(
-                            width.min(image.width()),
-                            height.min(image.height()),
-                            FilterType::Lanczos3,
-                        )
-                    } else {
-                        image.resize(width, height, FilterType::Lanczos3)
-                    };
-                    let mut canvas = DynamicImage::new_rgba8(width, height);
-                    image::imageops::overlay(
-                        &mut canvas,
-                        &resized,
-                        i64::from((width - resized.width()) / 2),
-                        i64::from((height - resized.height()) / 2),
-                    );
-                    canvas
-                }
-                Fit::Stretch => image.resize_exact(width, height, FilterType::Lanczos3),
-                Fit::Crop => image.resize_exact(width, height, FilterType::Lanczos3),
-            }
+            // Keep the port's existing fit contract, rather than inheriting different names.
+            let fit = match fit {
+                Fit::Contain => spatie_image::Fit::Contain,
+                Fit::Max => spatie_image::Fit::FillMax,
+                Fit::Fill => spatie_image::Fit::Fill,
+                Fit::Crop | Fit::Stretch => spatie_image::Fit::Stretch,
+            };
+            image.fit(fit, width, height, image::Rgba([0; 4]))?
         }
         Manipulation::Width(width) => {
             let height = ((u64::from(image.height()) * u64::from(width)
@@ -602,7 +592,12 @@ fn apply(image: DynamicImage, manipulation: &Manipulation) -> Result<DynamicImag
             let height = u32::try_from(height)
                 .map_err(|_| Error::Invalid("image dimensions overflow".into()))?;
             dimensions(width, height)?;
-            image.resize_exact(width, height, FilterType::Lanczos3)
+            image.fit(
+                spatie_image::Fit::Stretch,
+                width,
+                height,
+                image::Rgba([0; 4]),
+            )?
         }
         Manipulation::Height(height) => {
             let width = ((u64::from(image.width()) * u64::from(height)
@@ -612,7 +607,12 @@ fn apply(image: DynamicImage, manipulation: &Manipulation) -> Result<DynamicImag
             let width = u32::try_from(width)
                 .map_err(|_| Error::Invalid("image dimensions overflow".into()))?;
             dimensions(width, height)?;
-            image.resize_exact(width, height, FilterType::Lanczos3)
+            image.fit(
+                spatie_image::Fit::Stretch,
+                width,
+                height,
+                image::Rgba([0; 4]),
+            )?
         }
         Manipulation::Crop {
             x,
@@ -707,12 +707,10 @@ impl TinyPlaceholderGenerator for BlurredPlaceholder {
     fn generate(&self, bytes: &[u8]) -> Result<String> {
         use base64::Engine;
         let image = decode(bytes)?.thumbnail(32, 32).blur(2.);
-        let mut output = Cursor::new(Vec::new());
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, 30)
-            .encode_image(&image.to_rgb8())?;
+        let output = Image::from(image).quality(30)?.encode(ImageFormat::Jpeg)?;
         Ok(format!(
             "data:image/jpeg;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(output.into_inner())
+            base64::engine::general_purpose::STANDARD.encode(output)
         ))
     }
 }

@@ -24,6 +24,16 @@ let thumb = Conversion::new("thumb")
     .quality(80);
 ```
 
+## Image engine
+
+The default raster processor uses published `spatie-image = 1.0.0` for still-image resizing and encoding. Manipulations run in definition order. Existing pixel-based crops, rotations, flips, sharpening and absolute-coordinate watermarks operate on its compatible `DynamicImage` type. The decoder still enforces the package's image limits and applies EXIF orientation before manipulations.
+
+Media Library keeps its existing fit names. `Contain` preserves aspect ratio and allows upscaling. `Max` places that result on an exact-size transparent canvas, using the image crate's `FillMax`. `Fill` uses the same canvas without upscaling. `Crop` and `Stretch` both resize to exact dimensions without preserving aspect ratio; use `crop` or `manual_crop` for cropping. They deliberately do not map to the image crate's cover-and-center-crop mode.
+
+Quality must be 1 through 100. In-process JPEG output now flattens transparency onto white, including tiny placeholders. In-process PNG quality controls lossless compression effort; WebP encoding is lossless. AVIF encoding is enabled, but AVIF decoding still needs the native processor.
+
+Advanced filters, canvas/border/positioned overlay operations, pixel-based focal crops, and GIF/WebP/TIFF/AVIF inputs continue through ImageMagick. This preserves the existing effect semantics and animation frames, delays and loop counts rather than using the image crate's single-frame loaders. Native generators rasterize PDF/SVG/video sources before conversion. Optimization remains a separate storage-stage operation through `spatie-image-optimizer`; in-memory encoding does not run it twice.
+
 ## Scheduling
 
 `queued()` is the default. Jobs use the real framework and run through `queue:work --queue=media`. They carry the resolved definition. Dispatch happens after commit and is discarded on rollback, but has the [native crash window](../storage-and-delivery.md#transactions-and-retries).

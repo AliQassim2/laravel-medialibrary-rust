@@ -3777,9 +3777,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "spatie-image"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e5f856fc2ee9b720fe8eb1fab3231de5183360e842951a066719a2c7a1c9aaf"
+dependencies = [
+ "image",
+ "spatie-image-optimizer",
+ "thiserror",
+]
+
+[[package]]
 name = "spatie-image-optimizer"
-version = "0.1.0"
-source = "git+https://github.com/spatie/image-optimizer-rust?rev=50a3f3db6817a1abed311f1c444c43ad38a55179#50a3f3db6817a1abed311f1c444c43ad38a55179"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "91e9a7df15711ea341357f928f4720a1c9392e5e208661245b5da95ddc58c511"
 dependencies = [
  "file-format",
  "same-file",
@@ -3803,6 +3815,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "spatie-image",
  "spatie-image-optimizer",
  "tempfile",
  "thiserror",
