@@ -208,6 +208,7 @@ impl Overlay {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Scheduling {
+    Default,
     Immediate,
     Queued,
     Deferred,
@@ -236,7 +237,7 @@ impl Conversion {
             format: OutputFormat::Jpeg,
             quality: 85,
             optimize: true,
-            scheduling: Scheduling::Queued,
+            scheduling: Scheduling::Default,
             collections: Vec::new(),
             responsive: false,
             keep_original_format: false,

@@ -1,0 +1,319 @@
+use super::*;
+
+impl MediaLibrary {
+    pub(super) fn conversions_for(&self, media: &Media) -> Vec<Conversion> {
+        let mut conversions = BTreeMap::new();
+        let model_conversions = self
+            .model_conversions
+            .get(&(media.owner.kind.clone(), media.owner.id.clone()))
+            .map(|generate| generate(media))
+            .unwrap_or_default();
+        for conversion in self
+            .conversions
+            .get(&media.owner.kind)
+            .into_iter()
+            .flatten()
+            .chain(model_conversions.iter())
+            .chain(
+                self.collection(&media.owner, &media.collection_name)
+                    .conversions
+                    .iter(),
+            )
+        {
+            if conversion.applies_to(&media.collection_name) {
+                conversions.insert(conversion.name.clone(), conversion.clone());
+            }
+        }
+        conversions.into_values().collect()
+    }
+
+    pub(super) async fn schedule(&self, media: &Media, responsive: bool) -> Result<()> {
+        for conversion in self.conversions_for(media) {
+            conversion.validate()?;
+            let scheduling = match conversion.scheduling {
+                Scheduling::Default if self.config.queue_conversions_by_default => {
+                    Scheduling::Queued
+                }
+                Scheduling::Default => Scheduling::Immediate,
+                scheduling => scheduling,
+            };
+            match scheduling {
+                Scheduling::Queued => self.dispatch_conversion(media.id, conversion).await?,
+                Scheduling::Deferred => {
+                    return Err(Error::Invalid(
+                        "deferred conversions are unsupported; use queued or immediate scheduling"
+                            .into(),
+                    ));
+                }
+                Scheduling::Immediate | Scheduling::Default => {
+                    let library = self.clone();
+                    let id = media.id;
+                    db::after_commit(move || async move {
+                        library.run_conversion(id, conversion).await?;
+                        Ok(())
+                    })
+                    .await?;
+                }
+            }
+        }
+        if responsive {
+            if self.config.responsive_images_scheduling == Scheduling::Deferred {
+                return Err(Error::Invalid("deferred responsive images are unsupported; use queued or immediate scheduling".into()));
+            }
+            if self.config.responsive_images_scheduling == Scheduling::Queued {
+                self.dispatch_responsive(media.id).await?;
+            } else {
+                let library = self.clone();
+                let id = media.id;
+                db::after_commit(move || async move {
+                    library.run_responsive(id).await?;
+                    Ok(())
+                })
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn regenerate(&self, id: i64, names: &[&str], only_missing: bool) -> Result<Media> {
+        let media = self.find(id).await?;
+        for conversion in self.conversions_for(&media) {
+            if !names.is_empty() && !names.contains(&conversion.name.as_str()) {
+                continue;
+            }
+            if !only_missing || !self.conversion_exists(&media, &conversion.name).await? {
+                self.run_conversion(id, conversion).await?;
+            } else if conversion.responsive
+                && !self
+                    .responsive_images_exist(&media, &conversion.name)
+                    .await?
+            {
+                self.generate_responsive_images(id, &conversion.name)
+                    .await?;
+            }
+        }
+        self.find(id).await
+    }
+
+    pub async fn conversion_exists(&self, media: &Media, name: &str) -> Result<bool> {
+        match media.generated_conversions.get(name) {
+            Some(path) => Ok(storage::disk(&media.conversions_disk)?.exists(path).await?),
+            None => Ok(false),
+        }
+    }
+    pub async fn responsive_images_exist(&self, media: &Media, conversion: &str) -> Result<bool> {
+        let Some(images) = media
+            .responsive_images
+            .get(conversion)
+            .filter(|images| !images.is_empty())
+        else {
+            return Ok(false);
+        };
+        let disk = storage::disk(&media.conversions_disk)?;
+        for image in images {
+            if !disk.exists(&image.path).await? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub async fn perform_conversion(&self, id: i64, conversion: &Conversion) -> Result<()> {
+        conversion.validate()?;
+        let mut media = self.find(id).await?;
+        if !self.processor.supports(&media.mime_type) {
+            return Ok(());
+        }
+        let original = self.download(&media, "").await?.bytes;
+        let mut conversion = conversion.clone();
+        if conversion.keep_original_format {
+            conversion.format = match media.mime_type.as_str() {
+                "image/png" => crate::OutputFormat::Png,
+                "image/webp" => crate::OutputFormat::Webp,
+                "image/gif" => crate::OutputFormat::Gif,
+                "image/avif" => crate::OutputFormat::Avif,
+                "image/tiff" => crate::OutputFormat::Tiff,
+                "image/bmp" => crate::OutputFormat::Bmp,
+                _ => crate::OutputFormat::Jpeg,
+            };
+        }
+        let mut manipulations = media.manipulations.get("*").cloned().unwrap_or_default();
+        manipulations.extend(
+            media
+                .manipulations
+                .get(&conversion.name)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        manipulations.extend(conversion.manipulations.clone());
+        conversion.manipulations = manipulations;
+        crate::ConversionWillStart {
+            media: media.clone(),
+            conversion: conversion.clone(),
+        }
+        .dispatch()
+        .await?;
+        self.event("media.conversion_will_start", &media).await?;
+        let processor = self.processor.clone();
+        let mime = media.mime_type.clone();
+        let options = conversion.clone();
+        let bytes = tokio::task::spawn_blocking(move || {
+            let mut bytes = processor.convert(&original, &mime, &options)?;
+            if options.optimize {
+                let temporary = tempfile::Builder::new()
+                    .suffix(&format!(".{}", options.format.extension()))
+                    .tempfile()?;
+                std::fs::write(temporary.path(), &bytes)?;
+                spatie_image_optimizer::OptimizerChainFactory::with_quality(options.quality)?
+                    .optimize(temporary.path())?;
+                bytes = crate::conversion::read_encoded(temporary.path())?;
+            }
+            Ok::<_, Error>(bytes)
+        })
+        .await
+        .map_err(|error| Error::Conversion(error.to_string()))??;
+        let name = self.file_namer.conversion_file_name(
+            &media,
+            &conversion.name,
+            conversion.format.extension(),
+        );
+        validate_file_name(&name)?;
+        // Each attempt writes a new key, so a stale worker cannot overwrite a newer conversion.
+        let path = format!(
+            "{}/{}/{}",
+            self.path_generator.conversions_directory(&media),
+            uuid::Uuid::new_v4(),
+            name
+        );
+        validate_path(&path)?;
+        storage::disk(&media.conversions_disk)?
+            .put(&path, bytes)
+            .await?;
+        let previous = media
+            .generated_conversions
+            .insert(conversion.name.clone(), path.clone());
+        let mut next = media.clone();
+        let mut obsolete: Vec<_> = previous.into_iter().collect();
+        if !conversion.responsive {
+            obsolete.extend(
+                next.responsive_images
+                    .remove(&conversion.name)
+                    .into_iter()
+                    .flatten()
+                    .map(|image| image.path),
+            );
+            next.placeholders.remove(&conversion.name);
+        }
+        next.revision += 1;
+        next.updated_at = now().max(media.updated_at.saturating_add(1));
+        if self.repository.update(&next, media.revision).await? != 1 {
+            return Err(Error::Conflict(id));
+        }
+        self.delete_derivatives_after_commit(&media.conversions_disk, obsolete)
+            .await?;
+        crate::ConversionCompleted {
+            media: next.clone(),
+            conversion: conversion.clone(),
+            path,
+        }
+        .dispatch()
+        .await?;
+        self.event("media.conversion_completed", &next).await?;
+        if conversion.responsive {
+            self.generate_responsive_images(id, &conversion.name)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn generate_responsive_images(&self, id: i64, conversion: &str) -> Result<()> {
+        let mut media = self.find(id).await?;
+        let download = self.download(&media, conversion).await?;
+        let bytes = download.bytes;
+        let (width, height) = image::ImageReader::new(std::io::Cursor::new(&bytes))
+            .with_guessed_format()?
+            .into_dimensions()?;
+        crate::conversion::dimensions(width, height)?;
+        let mut generated = Vec::new();
+        for target in self
+            .width_calculator
+            .widths(bytes.len() as u64, width, height)
+        {
+            if target == 0 || target > width {
+                return Err(Error::Invalid(
+                    "responsive width must be within the original width".into(),
+                ));
+            }
+            let options = Conversion::new("responsive")
+                .width(target)
+                .format(crate::OutputFormat::Jpeg)
+                .non_queued()
+                .non_optimized();
+            let output = self
+                .processor
+                .convert(&bytes, &download.content_type, &options)?;
+            let (_, height) = image::ImageReader::new(std::io::Cursor::new(&output))
+                .with_guessed_format()?
+                .into_dimensions()?;
+            let name = self
+                .file_namer
+                .responsive_file_name(&media, conversion, target, height);
+            validate_file_name(&name)?;
+            let path = format!(
+                "{}/{}/{name}",
+                self.path_generator.responsive_directory(&media),
+                uuid::Uuid::new_v4()
+            );
+            validate_path(&path)?;
+            storage::disk(&media.conversions_disk)?
+                .put(&path, output)
+                .await?;
+            generated.push(ResponsiveImage {
+                path,
+                width: target,
+                height,
+            });
+        }
+        let previous = media
+            .responsive_images
+            .insert(conversion.into(), generated)
+            .unwrap_or_default();
+        if self.config.tiny_placeholders {
+            media
+                .placeholders
+                .insert(conversion.into(), self.placeholder.generate(&bytes)?);
+        } else {
+            media.placeholders.remove(conversion);
+        }
+        let revision = media.revision;
+        media.revision += 1;
+        media.updated_at = now().max(media.updated_at.saturating_add(1));
+        if self.repository.update(&media, revision).await? != 1 {
+            return Err(Error::Conflict(id));
+        }
+        self.delete_derivatives_after_commit(
+            &media.conversions_disk,
+            previous.into_iter().map(|image| image.path).collect(),
+        )
+        .await?;
+        self.event("media.responsive_images_generated", &media)
+            .await
+    }
+
+    pub(super) async fn delete_derivatives_after_commit(
+        &self,
+        disk: &str,
+        paths: Vec<String>,
+    ) -> Result<()> {
+        let disk = disk.to_owned();
+        db::after_commit(move || async move {
+            let disk = storage::disk(&disk)?;
+            for path in paths {
+                disk.delete(&path).await?;
+            }
+            Ok(())
+        })
+        .await?;
+        Ok(())
+    }
+}

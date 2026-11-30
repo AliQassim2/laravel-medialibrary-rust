@@ -1,6 +1,6 @@
 # Compatibility status
 
-This private integration targets the real `laravel-rust = 0.1.0`, Rust 1.99+, and SQLite. It is not a claim of complete PHP Media Library parity. Do not publish this package or these integration details.
+This integration targets `laravel-rust = 0.1.0`, Rust 1.99+, and SQLite. It is not a claim of complete PHP Media Library parity. The crate is not published to crates.io.
 
 ## What is exercised
 
@@ -9,6 +9,8 @@ This private integration targets the real `laravel-rust = 0.1.0`, Rust 1.99+, an
 - Transaction rollback for media, jobs, native events and source deletion; real owner lifecycle hooks; revision conflicts and rollback-safe rename.
 - Collection retention, ordering, metadata, stream/base64 ingestion, copy/move, real ZIP contents, size/path validation, responsive variants and placeholders.
 - Native maintenance commands, keyset deletion across page boundaries and an explicit-prefix unreferenced-file sweep.
+- Disk-aware missing-file regeneration, rollback-safe replacement cleanup, obsolete conversion cleanup and PHP fallback URL/path behavior.
+- Native custom media tables and creating hooks, configurable conversion/responsive job types through real database workers, environment defaults, explicit scheduling, naming hooks and typed events.
 - Executable Markdown examples run inside real applications. Pure image-processing tests remain independent of persistence; optional native tests use actual external programs.
 
 ## Breaking integration changes
@@ -21,7 +23,9 @@ Use `queue:work --queue=media`, not the old package worker, outbox drain or cust
 
 Per-object arbitrary write headers are no longer accepted. Disk behavior, credentials, public/signed URLs and cloud capabilities belong to the real framework. Native SMTP is unavailable; attachments are real framework storage descriptors, not standalone MIME writers.
 
-The old JSON runtime configuration, automatic orphan-owner inference, stale-conversion-definition cleaner, rate limiter and custom queue transport were removed with the fake runtime. Maintenance supports clear/regenerate selection and an explicit-prefix file sweep. Current definitions must be registered in the command's library. Rename changes the original filename only; regenerate derivatives to adopt a new generated basename.
+The old JSON runtime configuration, automatic orphan-owner inference, rate limiter and custom queue transport were removed with the fake runtime. Maintenance supports clear/regenerate selection, deprecated-conversion cleanup and an explicit-prefix file sweep. Current definitions must be registered in the command's library. Rename changes the original filename only; regenerate derivatives to adopt a new generated basename.
+
+Custom models implement the native ORM's `Model` plus the package's typed `MediaModel` column mapping. They use the default connection and an `i64` media key; polymorphic owners may still use string/UUID keys. Inserts run native creating hooks. Revision-checked updates and deletes are native bulk queries, so they do not run per-row updating/deleting hooks. Use package events for those operations. Extra model columns need defaults or a creating hook; serializable projections are separate from ORM model replacement.
 
 The old schema and serialized jobs are incompatible. No importer is included; migrate any existing data explicitly. Nothing has been released.
 

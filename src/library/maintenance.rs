@@ -42,22 +42,85 @@ pub struct MaintenanceReport {
 }
 
 impl MediaLibrary {
+    /// Remove derivatives whose conversion definitions no longer apply. Register models first.
+    pub async fn clean_deprecated(
+        &self,
+        selection: &Selection,
+        dry_run: bool,
+    ) -> Result<MaintenanceReport> {
+        let mut report = MaintenanceReport::default();
+        let mut after = 0;
+        loop {
+            let rows = self.repository.page(after).await?;
+            if rows.is_empty() {
+                break;
+            }
+            for mut media in rows {
+                after = media.id;
+                if !selection.matches(&media) {
+                    continue;
+                }
+                let definitions: BTreeSet<_> = self
+                    .conversions_for(&media)
+                    .into_iter()
+                    .map(|conversion| conversion.name)
+                    .collect();
+                let mut paths = Vec::new();
+                media.generated_conversions.retain(|name, path| {
+                    if definitions.contains(name) {
+                        true
+                    } else {
+                        paths.push(path.clone());
+                        false
+                    }
+                });
+                media.responsive_images.retain(|name, images| {
+                    if name.is_empty() || definitions.contains(name) {
+                        true
+                    } else {
+                        paths.extend(images.iter().map(|image| image.path.clone()));
+                        false
+                    }
+                });
+                let placeholder_count = media.placeholders.len();
+                media
+                    .placeholders
+                    .retain(|name, _| name.is_empty() || definitions.contains(name));
+                if paths.is_empty() && placeholder_count == media.placeholders.len() {
+                    continue;
+                }
+                report.files.extend(
+                    paths
+                        .iter()
+                        .map(|path| (media.conversions_disk.clone(), path.clone())),
+                );
+                if !dry_run {
+                    let revision = media.revision;
+                    media.revision += 1;
+                    media.updated_at = now().max(media.updated_at.saturating_add(1));
+                    if self.repository.update(&media, revision).await? != 1 {
+                        return Err(Error::Conflict(media.id));
+                    }
+                    self.delete_derivatives_after_commit(&media.conversions_disk, paths)
+                        .await?;
+                }
+                report.processed += 1;
+            }
+        }
+        Ok(report)
+    }
+
     pub async fn clear(&self, selection: &Selection) -> Result<u64> {
         let mut processed = 0;
         let mut after = 0;
         loop {
-            let rows = MediaRecord::query()
-                .filter(MediaRecord::id.gt(after))
-                .order_by(MediaRecord::id.asc())
-                .limit(128)
-                .get()
-                .await?;
+            let rows = self.repository.page(after).await?;
             if rows.is_empty() {
                 break;
             }
             for row in rows {
                 after = row.id;
-                if selection.matches(&row.data) {
+                if selection.matches(&row) {
                     self.delete_media(row.id).await?;
                     processed += 1;
                 }
@@ -79,18 +142,13 @@ impl MediaLibrary {
         let mut referenced = BTreeSet::new();
         let mut after = 0;
         loop {
-            let rows = MediaRecord::query()
-                .filter(MediaRecord::id.gt(after))
-                .order_by(MediaRecord::id.asc())
-                .limit(128)
-                .get()
-                .await?;
+            let rows = self.repository.page(after).await?;
             if rows.is_empty() {
                 break;
             }
             for row in rows {
                 after = row.id;
-                let media = row.data;
+                let media = row;
                 if media.disk == disk {
                     referenced.insert(media.original_path);
                 }
@@ -167,6 +225,8 @@ pub(crate) struct Regenerate {
     #[arg(long)]
     queue_all: bool,
     #[arg(long)]
+    with_responsive_images: bool,
+    #[arg(long)]
     force: bool,
 }
 #[laravel::console::command]
@@ -183,36 +243,28 @@ impl Regenerate {
         let mut after = 0;
         let mut count = 0;
         loop {
-            let rows = MediaRecord::query()
-                .filter(MediaRecord::id.gt(after))
-                .order_by(MediaRecord::id.asc())
-                .limit(128)
-                .get()
-                .await?;
+            let rows = library.repository.page(after).await?;
             if rows.is_empty() {
                 break;
             }
             for row in rows {
                 after = row.id;
-                if !self.selection.matches(&row.data) {
+                if !self.selection.matches(&row) {
                     continue;
                 }
                 if self.queue_all {
-                    for conversion in library.conversions_for(&row.data) {
+                    for conversion in library.conversions_for(&row) {
                         if (!self.only.is_empty() && !self.only.contains(&conversion.name))
                             || (self.only_missing
-                                && row.data.has_generated_conversion(&conversion.name))
+                                && library.conversion_exists(&row, &conversion.name).await?
+                                && (!conversion.responsive
+                                    || library
+                                        .responsive_images_exist(&row, &conversion.name)
+                                        .await?))
                         {
                             continue;
                         }
-                        MediaJob {
-                            media_id: row.id,
-                            conversion: Some(conversion),
-                            responsive: false,
-                        }
-                        .dispatch()
-                        .on_queue(&library.config.queue_name)
-                        .await?;
+                        library.dispatch_conversion(row.id, conversion).await?;
                     }
                 } else {
                     library
@@ -222,6 +274,15 @@ impl Regenerate {
                             self.only_missing,
                         )
                         .await?;
+                }
+                if self.with_responsive_images
+                    && (!self.only_missing || !library.responsive_images_exist(&row, "").await?)
+                {
+                    if self.queue_all {
+                        library.dispatch_responsive(row.id).await?;
+                    } else {
+                        library.run_responsive(row.id).await?;
+                    }
                 }
                 count += 1;
             }
@@ -237,9 +298,19 @@ impl Regenerate {
     about = "Sweep a package-owned storage prefix; stop writers first"
 )]
 pub(crate) struct Clean {
-    disk: String,
+    #[arg(
+        required_unless_present = "deprecated_conversions",
+        conflicts_with = "deprecated_conversions"
+    )]
+    disk: Option<String>,
+    #[arg(
+        long,
+        required_unless_present = "deprecated_conversions",
+        conflicts_with = "deprecated_conversions"
+    )]
+    exclusive_prefix: Option<String>,
     #[arg(long)]
-    exclusive_prefix: String,
+    deprecated_conversions: bool,
     #[arg(long)]
     dry_run: bool,
     #[arg(long)]
@@ -256,9 +327,21 @@ impl Clean {
         if config.env.is_production() && !self.force {
             return Err(Error::Invalid("production maintenance requires --force".into()).into());
         }
-        let report = library
-            .clean_unreferenced(&self.disk, &self.exclusive_prefix, self.dry_run)
-            .await?;
+        let report = if self.deprecated_conversions {
+            library
+                .clean_deprecated(&Selection::default(), self.dry_run)
+                .await?
+        } else {
+            let disk = self
+                .disk
+                .ok_or_else(|| Error::Invalid("missing disk".into()))?;
+            let prefix = self
+                .exclusive_prefix
+                .ok_or_else(|| Error::Invalid("missing prefix".into()))?;
+            library
+                .clean_unreferenced(&disk, &prefix, self.dry_run)
+                .await?
+        };
         console.line(serde_json::to_string(&report)?);
         Ok(())
     }

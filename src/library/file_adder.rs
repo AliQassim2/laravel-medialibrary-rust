@@ -1,0 +1,217 @@
+use super::*;
+
+impl<'a> FileAdder<'a> {
+    pub(super) fn new(
+        library: &'a MediaLibrary,
+        owner: ModelRef,
+        file_name: String,
+        input: Input,
+    ) -> Self {
+        Self {
+            library,
+            owner,
+            file_name,
+            input,
+            name: None,
+            custom_properties: json!({}),
+            manipulations: BTreeMap::new(),
+            source: None,
+            disk_source: None,
+            preserve: false,
+            conversions_disk: None,
+            responsive: false,
+            order: None,
+        }
+    }
+    pub fn using_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+    pub fn using_file_name(mut self, name: impl Into<String>) -> Self {
+        self.file_name = name.into();
+        self
+    }
+    pub fn preserving_original(mut self) -> Self {
+        self.preserve = true;
+        self
+    }
+    pub fn with_custom_properties(mut self, properties: Value) -> Self {
+        self.custom_properties = properties;
+        self
+    }
+    pub fn with_manipulations(
+        mut self,
+        name: impl Into<String>,
+        manipulations: Vec<crate::Manipulation>,
+    ) -> Self {
+        self.manipulations.insert(name.into(), manipulations);
+        self
+    }
+    pub fn storing_conversions_on_disk(mut self, disk: impl Into<String>) -> Self {
+        self.conversions_disk = Some(disk.into());
+        self
+    }
+    pub fn with_responsive_images(mut self) -> Self {
+        self.responsive = true;
+        self
+    }
+    pub fn set_order(mut self, order: i64) -> Self {
+        self.order = Some(order);
+        self
+    }
+
+    /// Persist the original and schedule derivatives through the configured framework services.
+    pub async fn to_media_collection(
+        mut self,
+        collection: &str,
+        disk: Option<&str>,
+    ) -> Result<Media> {
+        let library = self.library;
+        self.file_name = library.file_namer.original_file_name(&self.file_name);
+        validate_file_name(&self.file_name)?;
+        library.validate_extension(&self.file_name)?;
+        let size = self.input.len()?;
+        library.validate_size(size)?;
+        if !self.custom_properties.is_object() {
+            return Err(Error::Invalid("custom properties must be an object".into()));
+        }
+        let options = library.collection(&self.owner, collection);
+        let mime = self.input.mime()?;
+        let info = FileInfo {
+            file_name: &self.file_name,
+            mime_type: &mime,
+            size,
+        };
+        if (!options.mime_types.is_empty() && !options.mime_types.contains(&mime))
+            || options
+                .accepts
+                .as_ref()
+                .is_some_and(|accepts| !accepts(&info))
+        {
+            return Err(Error::Rejected(collection.into()));
+        }
+        let disk = disk
+            .map(str::to_owned)
+            .or(options.disk.clone())
+            .unwrap_or_else(|| library.config.disk.clone());
+        let conversions_disk = self
+            .conversions_disk
+            .or(options.conversions_disk.clone())
+            .or(library.config.conversions_disk.clone())
+            .unwrap_or_else(|| disk.clone());
+        storage::disk(&disk)?;
+        storage::disk(&conversions_disk)?;
+        self.input.rewind()?;
+        let timestamp = now();
+        let name = self.name.unwrap_or_else(|| {
+            Path::new(&self.file_name)
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        });
+        let mut media = Media {
+            id: 0,
+            revision: 0,
+            attributes: Default::default(),
+            uuid: uuid::Uuid::new_v4(),
+            owner: self.owner,
+            collection_name: collection.into(),
+            name,
+            file_name: self.file_name,
+            mime_type: mime,
+            disk,
+            conversions_disk,
+            size,
+            order_column: self.order.unwrap_or(0),
+            custom_properties: self.custom_properties,
+            manipulations: self.manipulations,
+            original_path: String::new(),
+            generated_conversions: BTreeMap::new(),
+            responsive_images: BTreeMap::new(),
+            placeholders: BTreeMap::new(),
+            created_at: timestamp,
+            updated_at: timestamp,
+        };
+        let result = db::transaction(async |_| {
+            let existing = library.get_media(&media.owner, collection).await?;
+            if self.order.is_none() {
+                media.order_column = existing
+                    .iter()
+                    .map(|media| media.order_column)
+                    .max()
+                    .unwrap_or(0)
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Invalid("order overflow".into()))?;
+            }
+            media.id = library.repository.insert(&media).await?;
+            // UUID keys don't depend on a rolled-back sequence value being reused.
+            media.original_path = format!(
+                "{}/{}/{}",
+                library.path_generator.directory(&media),
+                media.uuid,
+                media.file_name
+            );
+            validate_path(&media.original_path)?;
+            let disk = storage::disk(&media.disk)?;
+            match &mut self.input {
+                Input::Bytes(bytes) => {
+                    disk.put(&media.original_path, bytes.get_ref().clone())
+                        .await?
+                }
+                Input::Spool(file) => {
+                    disk.write_stream(
+                        &media.original_path,
+                        tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(
+                            file.reopen()?,
+                        )),
+                    )
+                    .await?
+                }
+            }
+            if library.repository.update(&media, 0).await? != 1 {
+                return Err(Error::Conflict(media.id).into());
+            }
+            library
+                .schedule(&media, self.responsive || options.responsive)
+                .await?;
+            if let Some(maximum) = options.keep_latest {
+                let remove = existing
+                    .len()
+                    .saturating_add(1)
+                    .saturating_sub(maximum.get());
+                for old in existing.iter().take(remove) {
+                    library.delete_media(old.id).await?;
+                }
+            }
+            library.event("media.added", &media).await?;
+            if !self.preserve {
+                let source = self.source.clone();
+                let remote = self.disk_source.clone();
+                db::after_commit(move || async move {
+                    if let Some(path) = source {
+                        tokio::fs::remove_file(path).await?;
+                    }
+                    if let Some((disk, path)) = remote {
+                        storage::disk(&disk)?.delete(&path).await?;
+                    }
+                    Ok(())
+                })
+                .await?;
+            }
+            Ok(())
+        })
+        .await;
+        if let Err(error) = result {
+            // AfterCommitError means the row is durable; never delete its original.
+            if !media.original_path.is_empty() && library.repository.find(media.id).await?.is_none()
+            {
+                storage::disk(&media.disk)?
+                    .delete(&media.original_path)
+                    .await?;
+            }
+            return Err(error.into());
+        }
+        library.find(media.id).await
+    }
+}

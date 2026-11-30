@@ -29,14 +29,14 @@ impl FileNamer for ConversionNames {
 }
 ```
 
-Override `download_file_name` to choose names inside ZIP downloads. Return a filename, not a directory.
+Override `original_file_name(&self, name: &str)` to apply a naming policy to new originals, and `download_file_name` to choose names inside ZIP downloads. Return a filename, not a directory. All generated names are validated before writing.
 
 ### Naming responsive image files
 
 By default, all responsive image files will be named in this format:
 
 ```text
-{uuid}-{width}x{height}.jpg
+{original-stem}-{conversion}-{width}x{height}.jpg
 ```
 
-Use a [path generator](using-a-custom-directory-structure.md) to change their directory. Responsive basenames aren't customized through `FileNamer`.
+Override `responsive_file_name(&self, media: &Media, conversion: &str, width: u32, height: u32)` to change these basenames. `conversion` is empty for original responsive images. Use a [path generator](using-a-custom-directory-structure.md) to change their directory.
