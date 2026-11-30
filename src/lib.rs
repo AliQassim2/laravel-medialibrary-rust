@@ -1,4 +1,4 @@
-//! Associate files with models using explicit repositories and replaceable adapters.
+//! Associate files with Laravel models, storage disks, events and queued jobs.
 #![doc = include_str!("../README.md")]
 
 mod archive;
@@ -9,7 +9,6 @@ mod input;
 mod library;
 mod media;
 mod native;
-mod observer;
 mod storage;
 
 pub use collection::{Collection, FileInfo};
@@ -20,24 +19,22 @@ pub use conversion::{
 };
 pub use generators::{GeneratingProcessor, GeneratorKind, ImageGenerator, NativeImageGenerator};
 pub use library::{
-    Config, FileAdder, HasMedia, Maintenance, MaintenanceReport, MediaLibrary, MediaMigration,
-    MediaServiceProvider, Selection, WorkerOptions, register_commands,
+    Config, FileAdder, HasMedia, MaintenanceReport, MediaEvent, MediaJob, MediaLibrary,
+    MediaServiceProvider, Selection,
 };
-pub use media::{Download, Media, ResponsiveImage};
+pub use media::{Download, Media, MediaRecord, ModelKey, ModelRef, ResponsiveImage};
 pub use native::NativeProcessor;
-pub use observer::MediaObserver;
-pub use spatie_laravel_contracts::database::{ModelKey, ModelRef};
 pub use storage::{
     DefaultFileNamer, DefaultPathGenerator, Downloader, ExactFileRemover, FileNamer, FileRemover,
-    HttpDownloader, PathGenerator, Storage, UrlGenerator,
+    HttpDownloader, PathGenerator, UrlGenerator,
 };
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error(transparent)]
-    Framework(#[from] spatie_laravel_contracts::Error),
+    #[error("framework: {0}")]
+    Framework(Box<dyn std::error::Error + Send + Sync>),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
@@ -56,8 +53,6 @@ pub enum Error {
     NotFound(i64),
     #[error("media {0} changed concurrently; reload before retrying")]
     Conflict(i64),
-    #[error("disk is not registered: {0}")]
-    Disk(String),
     #[error("file is {actual} bytes; maximum is {maximum}")]
     TooBig { actual: u64, maximum: u64 },
     #[error("collection rejected the file: {0}")]
@@ -66,4 +61,13 @@ pub enum Error {
     Conversion(String),
     #[error("download failed: {0}")]
     Download(String),
+}
+
+impl From<laravel::Error> for Error {
+    fn from(error: laravel::Error) -> Self {
+        if let Some(Self::Conflict(id)) = error.downcast_ref::<Self>() {
+            return Self::Conflict(*id);
+        }
+        Self::Framework(error.into())
+    }
 }

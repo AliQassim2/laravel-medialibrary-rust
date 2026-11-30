@@ -1,14 +1,8 @@
 ---
-title: Customising Database Connections
+title: Customising database connections
 weight: 13
 ---
 
-### Media model connection
+`MediaRecord` uses the real ORM's default connection in the current application context. Configure `config.database.default` and `config.database.add_connection` before creating the application. Run the package migration on that connection.
 
-Pass the database connection to `MediaLibrary::new`. To store media in a tenant database, pass that tenant's `Database` adapter and run `MediaMigration` on it.
-
-### Parent model connection
-
-Use the same connection for the owner and its media when their changes should share a transaction. The connection is passed explicitly; it is not selected from a property on the owner.
-
-After an outer transaction commits, call `dispatch_outbox` or let the worker deliver its jobs. See [transaction guarantees](../storage-and-delivery.md#transactions-and-retries) for rollback and file cleanup.
+Keep owners and media on the same native connection when their changes should share a transaction. This package does not accept a stand-in `Database` or dynamically select tenants from owner metadata. Multi-tenant apps must establish their native connection context before using the library, and separately verify cross-database behavior. Integration tests cover SQLite only.

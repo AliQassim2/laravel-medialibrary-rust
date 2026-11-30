@@ -1,8 +1,8 @@
 use crate::{
     Collection, Conversion, DefaultFileNamer, DefaultPathGenerator, Download, Downloader, Error,
     ExactFileRemover, FileInfo, FileNamer, FileRemover, HttpDownloader, ImageProcessor, Media,
-    ModelKey, ModelRef, PathGenerator, RasterProcessor, ResponsiveImage, Result, Scheduling,
-    Storage, UrlGenerator,
+    MediaRecord, ModelKey, ModelRef, PathGenerator, RasterProcessor, ResponsiveImage, Result,
+    Scheduling, UrlGenerator,
     conversion::{
         BlurredPlaceholder, FileSizeOptimizedWidthCalculator, TinyPlaceholderGenerator,
         WidthCalculator,
@@ -10,13 +10,12 @@ use crate::{
     input::Input,
     storage::{validate_file_name, validate_path},
 };
+use laravel::container::Inject;
+use laravel::foundation::ServiceProvider;
+use laravel::model::{create, update};
+use laravel::{db, storage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use spatie_laravel_contracts::{
-    Clock, DurableQueue, Event, Events, Job, Queue, Runtime, ServiceProvider,
-    database::{Attributes, Column, ColumnType, Database, Migration, Query, Table},
-    queue::{DatabaseQueue, QueueMigration},
-};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Read, Seek, Write},
@@ -26,9 +25,7 @@ use std::{
 
 #[path = "maintenance.rs"]
 mod maintenance;
-pub use maintenance::{
-    Maintenance, MaintenanceReport, Selection, WorkerOptions, register_commands,
-};
+pub use maintenance::{MaintenanceReport, Selection};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -66,59 +63,30 @@ impl Default for Config {
     }
 }
 
-pub struct MediaMigration;
-impl Migration for MediaMigration {
-    fn name(&self) -> &'static str {
-        "create_media_library"
-    }
-    fn up(&self, database: &mut dyn Database) -> spatie_laravel_contracts::Result<()> {
-        database.create_table(&Table {
-            name: "media".into(),
-            columns: vec![
-                Column {
-                    name: "owner_kind".into(),
-                    kind: ColumnType::Text,
-                    nullable: false,
-                },
-                Column {
-                    name: "owner_id".into(),
-                    kind: ColumnType::Json,
-                    nullable: false,
-                },
-                Column {
-                    name: "collection_name".into(),
-                    kind: ColumnType::Text,
-                    nullable: false,
-                },
-                Column {
-                    name: "data".into(),
-                    kind: ColumnType::Json,
-                    nullable: false,
-                },
-                Column {
-                    name: "revision".into(),
-                    kind: ColumnType::Integer,
-                    nullable: false,
-                },
-            ],
-            unique: Vec::new(),
-        })?;
-        database.migrate(&[&QueueMigration])
-    }
-}
-
 pub struct MediaServiceProvider;
 impl ServiceProvider for MediaServiceProvider {
-    fn register(&self, runtime: &mut dyn Runtime) -> spatie_laravel_contracts::Result<()> {
-        runtime
-            .config_mut()
-            .defaults("media-library", serde_json::to_value(Config::default())?)
+    fn config(&self, config: &mut laravel::config::Config, _: &laravel::config::Env) {
+        config.set(Config::default());
+    }
+    fn register(&self, app: &mut laravel::container::Registrar) {
+        app.migrations().add(db::migrations!("migrations"));
+        app.commands()
+            .add::<maintenance::Clear>()
+            .add::<maintenance::Regenerate>()
+            .add::<maintenance::Clean>();
+        app.singleton(|app| async move {
+            let mut library = MediaLibrary::new();
+            library.config = app.config().section::<Config>().clone();
+            Ok(library)
+        });
     }
 }
 
-/// Implement on application models in place of inheritance or dynamic model traits.
-pub trait HasMedia {
-    fn media_owner(&self) -> ModelRef;
+/// Register collections and conversions on a real framework model.
+pub trait HasMedia: laravel::model::Model {
+    fn media_owner(&self) -> Result<ModelRef> {
+        ModelRef::from_model(self)
+    }
     fn media_collections(&self) -> Vec<Collection> {
         Vec::new()
     }
@@ -127,17 +95,58 @@ pub trait HasMedia {
     }
 }
 
-pub struct MediaLibrary<'a> {
-    database: &'a mut dyn Database,
-    events: &'a dyn Events,
-    clock: &'a dyn Clock,
-    queue: Option<&'a mut dyn Queue>,
-    dispatching_outbox: bool,
-    storage: Storage<'a>,
+#[derive(Clone, laravel::event::Event)]
+pub struct MediaEvent {
+    pub name: String,
+    pub media: Media,
+}
+
+/// Jobs use the framework's serialization, database queue, retry policy and worker.
+#[derive(laravel::queue::Queueable)]
+pub struct MediaJob {
+    pub media_id: i64,
+    pub conversion: Option<Conversion>,
+    pub responsive: bool,
+}
+#[laravel::queue::job(name = "medialibrary.convert", tries = 3, backoff = 5.seconds())]
+impl MediaJob {
+    async fn handle(self, library: Inject<MediaLibrary>) -> laravel::Result<()> {
+        if MediaRecord::query().find(self.media_id).await?.is_none() {
+            return Ok(());
+        }
+        if let Some(conversion) = self.conversion {
+            library
+                .perform_conversion(self.media_id, &conversion)
+                .await?;
+        } else if self.responsive {
+            library
+                .generate_responsive_images(self.media_id, "")
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(laravel::queue::Queueable)]
+struct CleanupMedia {
+    media: Media,
+}
+#[laravel::queue::job(name = "medialibrary.cleanup", tries = 5, backoff = 5.seconds())]
+impl CleanupMedia {
+    async fn handle(self, library: Inject<MediaLibrary>) -> laravel::Result<()> {
+        library.file_remover.remove(&self.media).await?;
+        Ok(())
+    }
+}
+
+type ModelConversions = Arc<dyn Fn(&Media) -> Vec<Conversion> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct MediaLibrary {
     pub config: Config,
     collections: BTreeMap<(String, String), Collection>,
     conversions: BTreeMap<String, Vec<Conversion>>,
-    models: BTreeMap<(String, ModelKey), Arc<dyn HasMedia + Send + Sync>>,
+    model_conversions: BTreeMap<(String, ModelKey), ModelConversions>,
     path_generator: Arc<dyn PathGenerator>,
     file_namer: Arc<dyn FileNamer>,
     file_remover: Arc<dyn FileRemover>,
@@ -147,25 +156,13 @@ pub struct MediaLibrary<'a> {
     width_calculator: Arc<dyn WidthCalculator>,
     placeholder: Arc<dyn TinyPlaceholderGenerator>,
 }
-
-impl<'a> MediaLibrary<'a> {
-    pub fn new(
-        database: &'a mut dyn Database,
-        events: &'a dyn Events,
-        clock: &'a dyn Clock,
-        storage: Storage<'a>,
-    ) -> Self {
+impl Default for MediaLibrary {
+    fn default() -> Self {
         Self {
-            database,
-            events,
-            clock,
-            queue: None,
-            dispatching_outbox: false,
-            storage,
             config: Config::default(),
             collections: BTreeMap::new(),
             conversions: BTreeMap::new(),
-            models: BTreeMap::new(),
+            model_conversions: BTreeMap::new(),
             path_generator: Arc::new(DefaultPathGenerator::default()),
             file_namer: Arc::new(DefaultFileNamer),
             file_remover: Arc::new(ExactFileRemover),
@@ -176,8 +173,10 @@ impl<'a> MediaLibrary<'a> {
             placeholder: Arc::new(BlurredPlaceholder),
         }
     }
-    pub fn queue(&mut self, queue: &'a mut dyn Queue) {
-        self.queue = Some(queue);
+}
+impl MediaLibrary {
+    pub fn new() -> Self {
+        Self::default()
     }
     pub fn path_generator(&mut self, generator: impl PathGenerator + 'static) {
         self.path_generator = Arc::new(generator);
@@ -203,22 +202,27 @@ impl<'a> MediaLibrary<'a> {
     pub fn placeholder_generator(&mut self, generator: impl TinyPlaceholderGenerator + 'static) {
         self.placeholder = Arc::new(generator);
     }
-    pub fn register_collection(&mut self, model_kind: impl Into<String>, collection: Collection) {
+    pub fn register_collection(&mut self, kind: impl Into<String>, collection: Collection) {
         self.collections
-            .insert((model_kind.into(), collection.name.clone()), collection);
+            .insert((kind.into(), collection.name.clone()), collection);
     }
-    pub fn register_conversion(&mut self, model_kind: impl Into<String>, conversion: Conversion) {
+    pub fn register_conversion(&mut self, kind: impl Into<String>, conversion: Conversion) {
         self.conversions
-            .entry(model_kind.into())
+            .entry(kind.into())
             .or_default()
             .push(conversion);
     }
-    pub fn register_model(&mut self, model: impl HasMedia + Send + Sync + 'static) {
-        let owner = model.media_owner();
+    pub fn register_model<M: HasMedia>(&mut self, model: &M) -> Result<()> {
+        let owner = model.media_owner()?;
         for collection in model.media_collections() {
             self.register_collection(&owner.kind, collection);
         }
-        self.models.insert((owner.kind, owner.id), Arc::new(model));
+        let model = model.clone();
+        self.model_conversions.insert(
+            (owner.kind, owner.id),
+            Arc::new(move |media| model.media_conversions(Some(media))),
+        );
+        Ok(())
     }
     pub fn registered_collections(&self, owner: &ModelRef) -> Vec<&Collection> {
         self.collections
@@ -233,12 +237,11 @@ impl<'a> MediaLibrary<'a> {
             .cloned()
             .unwrap_or_else(|| Collection::new(name))
     }
-
-    pub fn add_media<'b>(
-        &'b mut self,
+    pub fn add_media<'a>(
+        &'a self,
         owner: &ModelRef,
         path: impl AsRef<Path>,
-    ) -> Result<FileAdder<'b, 'a>> {
+    ) -> Result<FileAdder<'a>> {
         let path = path.as_ref();
         let name = path
             .file_name()
@@ -248,19 +251,19 @@ impl<'a> MediaLibrary<'a> {
         adder.source = Some(path.to_owned());
         Ok(adder)
     }
-    pub fn copy_media<'b>(
-        &'b mut self,
+    pub fn copy_media<'a>(
+        &'a self,
         owner: &ModelRef,
         path: impl AsRef<Path>,
-    ) -> Result<FileAdder<'b, 'a>> {
+    ) -> Result<FileAdder<'a>> {
         Ok(self.add_media(owner, path)?.preserving_original())
     }
-    pub fn add_media_from_bytes<'b>(
-        &'b mut self,
+    pub fn add_media_from_bytes<'a>(
+        &'a self,
         owner: &ModelRef,
         name: impl Into<String>,
         bytes: impl Into<Vec<u8>>,
-    ) -> FileAdder<'b, 'a> {
+    ) -> FileAdder<'a> {
         FileAdder::new(
             self,
             owner.clone(),
@@ -268,28 +271,28 @@ impl<'a> MediaLibrary<'a> {
             Input::Bytes(std::io::Cursor::new(bytes.into())),
         )
     }
-    pub fn add_media_from_string<'b>(
-        &'b mut self,
-        owner: &ModelRef,
-        text: &str,
-    ) -> FileAdder<'b, 'a> {
+    pub fn add_media_from_string<'a>(&'a self, owner: &ModelRef, text: &str) -> FileAdder<'a> {
         self.add_media_from_bytes(owner, "text.txt", text.as_bytes())
     }
-    pub fn add_media_from_stream<'b>(
-        &'b mut self,
+    pub fn add_media_from_stream<'a>(
+        &'a self,
         owner: &ModelRef,
         name: impl Into<String>,
         stream: impl Read,
-    ) -> Result<FileAdder<'b, 'a>> {
-        let input = Input::spool(stream, self.config.max_file_size)?;
-        Ok(FileAdder::new(self, owner.clone(), name.into(), input))
+    ) -> Result<FileAdder<'a>> {
+        Ok(FileAdder::new(
+            self,
+            owner.clone(),
+            name.into(),
+            Input::spool(stream, self.config.max_file_size)?,
+        ))
     }
-    pub fn add_media_from_base64<'b>(
-        &'b mut self,
+    pub fn add_media_from_base64<'a>(
+        &'a self,
         owner: &ModelRef,
         name: impl Into<String>,
         encoded: &str,
-    ) -> Result<FileAdder<'b, 'a>> {
+    ) -> Result<FileAdder<'a>> {
         let encoded = if encoded.starts_with("data:") {
             encoded
                 .split_once(";base64,")
@@ -304,29 +307,45 @@ impl<'a> MediaLibrary<'a> {
                 maximum: self.config.max_file_size,
             });
         }
-        let decoder = base64::read::DecoderReader::new(
-            encoded.as_bytes(),
-            &base64::engine::general_purpose::STANDARD,
-        );
-        self.add_media_from_stream(owner, name, decoder)
+        self.add_media_from_stream(
+            owner,
+            name,
+            base64::read::DecoderReader::new(
+                encoded.as_bytes(),
+                &base64::engine::general_purpose::STANDARD,
+            ),
+        )
     }
-    pub fn add_media_from_url<'b>(
-        &'b mut self,
+    pub async fn add_media_from_url<'a>(
+        &'a self,
         owner: &ModelRef,
         url: &str,
-    ) -> Result<FileAdder<'b, 'a>> {
-        let (name, reader) = self.downloader.stream(url, self.config.max_file_size)?;
-        self.add_media_from_stream(owner, name, reader)
+    ) -> Result<FileAdder<'a>> {
+        let downloader = self.downloader.clone();
+        let url = url.to_owned();
+        let maximum = self.config.max_file_size;
+        let (name, input) = tokio::task::spawn_blocking(move || {
+            let (name, reader) = downloader.stream(&url, maximum)?;
+            Ok::<_, Error>((name, Input::spool(reader, maximum)?))
+        })
+        .await
+        .map_err(|error| Error::Download(error.to_string()))??;
+        Ok(FileAdder::new(self, owner.clone(), name, input))
     }
-    pub fn add_media_from_disk<'b>(
-        &'b mut self,
+    pub async fn add_media_from_disk<'a>(
+        &'a self,
         owner: &ModelRef,
         disk: &str,
         path: &str,
-    ) -> Result<FileAdder<'b, 'a>> {
-        let reader = self.storage.read(disk, path)?;
-        let name = path.rsplit('/').next().unwrap_or(path);
-        let mut adder = self.add_media_from_stream(owner, name, reader)?;
+    ) -> Result<FileAdder<'a>> {
+        let bytes = storage::disk(disk)?
+            .get_with_limit(path, self.config.max_file_size)
+            .await?;
+        let mut adder = self.add_media_from_bytes(
+            owner,
+            path.rsplit('/').next().unwrap_or(path),
+            bytes.to_vec(),
+        );
         adder.disk_source = Some((disk.into(), path.into()));
         Ok(adder)
     }
@@ -339,595 +358,6 @@ impl<'a> MediaLibrary<'a> {
         } else {
             Ok(())
         }
-    }
-
-    pub fn find(&self, id: i64) -> Result<Media> {
-        let row = self
-            .database
-            .find("media", id)?
-            .ok_or(Error::NotFound(id))?;
-        Ok(serde_json::from_value(
-            row.get("data")
-                .cloned()
-                .ok_or_else(|| Error::Invalid("media row is missing data".into()))?,
-        )?)
-    }
-    pub fn get_media(&self, owner: &ModelRef, collection: &str) -> Result<Vec<Media>> {
-        let mut equals = Attributes::new();
-        equals.insert("owner_kind".into(), json!(owner.kind));
-        equals.insert("owner_id".into(), json!(owner.id));
-        if collection != "*" {
-            equals.insert("collection_name".into(), json!(collection));
-        }
-        let mut media = self
-            .database
-            .query(
-                "media",
-                &Query {
-                    equals,
-                    ..Query::default()
-                },
-            )?
-            .into_iter()
-            .map(|row| Ok(serde_json::from_value(row["data"].clone())?))
-            .collect::<Result<Vec<Media>>>()?;
-        media.sort_by_key(|media| (media.order_column, media.id));
-        Ok(media)
-    }
-    pub fn find_as<M: serde::de::DeserializeOwned>(&self, id: i64) -> Result<M> {
-        Ok(serde_json::from_value(serde_json::to_value(
-            self.find(id)?,
-        )?)?)
-    }
-    pub fn save_as<M: Serialize + serde::de::DeserializeOwned>(
-        &mut self,
-        model: &mut M,
-    ) -> Result<()> {
-        let mut media: Media = serde_json::from_value(serde_json::to_value(&*model)?)?;
-        self.save(&mut media)?;
-        *model = serde_json::from_value(serde_json::to_value(media)?)?;
-        Ok(())
-    }
-    pub fn get_media_filtered(
-        &self,
-        owner: &ModelRef,
-        collection: &str,
-        filter: impl Fn(&Media) -> bool,
-    ) -> Result<Vec<Media>> {
-        Ok(self
-            .get_media(owner, collection)?
-            .into_iter()
-            .filter(filter)
-            .collect())
-    }
-    pub fn get_first_media(&self, owner: &ModelRef, collection: &str) -> Result<Option<Media>> {
-        Ok(self.get_media(owner, collection)?.into_iter().next())
-    }
-    pub fn get_last_media(&self, owner: &ModelRef, collection: &str) -> Result<Option<Media>> {
-        Ok(self.get_media(owner, collection)?.pop())
-    }
-    pub fn has_media(&self, owner: &ModelRef, collection: &str) -> Result<bool> {
-        Ok(!self.get_media(owner, collection)?.is_empty())
-    }
-    pub fn save(&mut self, media: &mut Media) -> Result<()> {
-        let existing = self.find(media.id)?;
-        if existing.revision != media.revision {
-            return Err(Error::Conflict(media.id));
-        }
-        if existing.original_path != media.original_path
-            || existing.disk != media.disk
-            || existing.conversions_disk != media.conversions_disk
-            || existing.file_name != media.file_name
-            || existing.uuid != media.uuid
-            || existing.generated_conversions != media.generated_conversions
-            || existing.responsive_images != media.responsive_images
-        {
-            return Err(Error::Invalid(
-                "use move_media or rename_media to change storage identity".into(),
-            ));
-        }
-        media.updated_at = self
-            .clock
-            .now()
-            .as_secs()
-            .max(existing.updated_at.saturating_add(1));
-        self.persist(media)
-    }
-    fn persist(&mut self, media: &mut Media) -> Result<()> {
-        let existing = self.find(media.id)?;
-        let jobs = if existing.manipulations != media.manipulations {
-            self.conversion_jobs(media, existing.responsive_images.contains_key(""))?
-        } else {
-            Vec::new()
-        };
-        let queue = &self.config.queue_name;
-        let previous = media.revision;
-        let mut next = media.clone();
-        next.revision = previous
-            .checked_add(1)
-            .ok_or_else(|| Error::Invalid("revision overflow".into()))?;
-        let attributes = attributes(&next)?;
-        let mut changed = false;
-        self.database.transaction(&mut |database| {
-            changed = database.compare_and_swap(
-                "media",
-                media.id,
-                &Attributes::from_iter([("revision".into(), json!(previous))]),
-                &attributes,
-            )?;
-            if changed {
-                for (scheduling, job) in &jobs {
-                    DatabaseQueue::new(database)
-                        .push(&outbox_name(*scheduling, queue), job.clone())?;
-                }
-            }
-            Ok(())
-        })?;
-        if !changed {
-            return Err(Error::Conflict(media.id));
-        }
-        *media = next;
-        if !jobs.is_empty() {
-            self.dispatch_outbox()?;
-            *media = self.find(media.id)?;
-        }
-        Ok(())
-    }
-    fn event(&mut self, name: &str, media: &Media) -> Result<()> {
-        self.dispatch_event(Event {
-            name: name.into(),
-            payload: serde_json::to_value(media)?,
-        })
-    }
-    fn dispatch_event(&mut self, event: Event) -> Result<()> {
-        if self.database.in_transaction() {
-            DatabaseQueue::new(self.database).push(
-                &outbox_name(Scheduling::Immediate, &self.config.queue_name),
-                Job {
-                    name: "media.event".into(),
-                    payload: serde_json::to_value(event)?,
-                },
-            )?;
-        } else {
-            self.events.dispatch(&event)?;
-        }
-        Ok(())
-    }
-
-    pub fn get_path<'b>(&self, media: &'b Media, conversion: &str) -> Result<(&'b str, &'b str)> {
-        if conversion.is_empty() {
-            Ok((&media.disk, &media.original_path))
-        } else {
-            Ok((
-                &media.conversions_disk,
-                media
-                    .generated_conversions
-                    .get(conversion)
-                    .ok_or_else(|| Error::Conversion(conversion.into()))?,
-            ))
-        }
-    }
-    pub fn get_url(&self, media: &Media, conversion: &str) -> Result<String> {
-        let (disk, path) = self.get_path(media, conversion)?;
-        self.url_for(disk, path, media.updated_at)
-    }
-    fn url_for(&self, disk: &str, path: &str, updated_at: u64) -> Result<String> {
-        let version = self.config.version_urls.then_some(updated_at);
-        if let Some(generator) = &self.url_generator {
-            return generator.url(disk, path, version);
-        }
-        let mut url = self.storage.url(disk, path)?;
-        if let Some(version) = version {
-            url.push(if url.contains('?') { '&' } else { '?' });
-            url.push_str(&format!("v={version}"));
-        }
-        Ok(url)
-    }
-    pub fn get_available_url(&self, media: &Media, conversions: &[&str]) -> Result<String> {
-        for conversion in conversions {
-            if media.has_generated_conversion(conversion) {
-                return self.get_url(media, conversion);
-            }
-        }
-        self.get_url(media, "")
-    }
-    pub fn get_temporary_url(
-        &self,
-        media: &Media,
-        conversion: &str,
-        expires_at: u64,
-    ) -> Result<String> {
-        let (disk, path) = self.get_path(media, conversion)?;
-        if let Some(generator) = &self.url_generator {
-            generator.temporary_url(disk, path, expires_at)
-        } else {
-            self.storage.temporary_url(disk, path, expires_at)
-        }
-    }
-    pub fn get_first_media_url(
-        &self,
-        owner: &ModelRef,
-        collection: &str,
-        conversion: &str,
-    ) -> Result<String> {
-        if let Some(media) = self.get_first_media(owner, collection)? {
-            return self.get_url(&media, conversion);
-        }
-        Ok(self
-            .collection(owner, collection)
-            .fallback_urls
-            .get(conversion)
-            .cloned()
-            .unwrap_or_default())
-    }
-    pub fn get_first_media_path(
-        &self,
-        owner: &ModelRef,
-        collection: &str,
-        conversion: &str,
-    ) -> Result<String> {
-        if let Some(media) = self.get_first_media(owner, collection)? {
-            return Ok(self.get_path(&media, conversion)?.1.into());
-        }
-        Ok(self
-            .collection(owner, collection)
-            .fallback_paths
-            .get(conversion)
-            .cloned()
-            .unwrap_or_default())
-    }
-    pub fn download(&self, media: &Media, conversion: &str) -> Result<Download> {
-        let (disk, path) = self.get_path(media, conversion)?;
-        let bytes = self.storage.get(disk, path)?;
-        Ok(Download {
-            file_name: path.rsplit('/').next().unwrap_or(&media.file_name).into(),
-            content_type: if conversion.is_empty() {
-                media.mime_type.clone()
-            } else {
-                file_format::FileFormat::from_bytes(&bytes)
-                    .media_type()
-                    .into()
-            },
-            bytes,
-        })
-    }
-    pub fn stream(&self, media: &Media, conversion: &str) -> Result<Box<dyn Read + Send>> {
-        let (disk, path) = self.get_path(media, conversion)?;
-        self.storage.read(disk, path)
-    }
-    pub fn add_media_from_upload<'b>(
-        &'b mut self,
-        owner: &ModelRef,
-        upload: spatie_laravel_contracts::http::Upload,
-    ) -> Result<FileAdder<'b, 'a>> {
-        self.add_media_from_stream(owner, upload.file_name, upload.reader)
-    }
-    pub fn response(
-        &self,
-        media: &Media,
-        conversion: &str,
-        inline: bool,
-    ) -> Result<spatie_laravel_contracts::http::Response> {
-        let path = self.get_path(media, conversion)?.1;
-        let name = path.rsplit('/').next().unwrap_or(&media.file_name);
-        let encoded: String = url::form_urlencoded::byte_serialize(name.as_bytes())
-            .collect::<String>()
-            .replace('+', "%20");
-        let content_type = if conversion.is_empty() {
-            media.mime_type.as_str()
-        } else {
-            match std::path::Path::new(path)
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .unwrap_or("")
-            {
-                "jpg" | "jpeg" => "image/jpeg",
-                "png" => "image/png",
-                "webp" => "image/webp",
-                "gif" => "image/gif",
-                "avif" => "image/avif",
-                "tiff" => "image/tiff",
-                "bmp" => "image/bmp",
-                _ => "application/octet-stream",
-            }
-        };
-        Ok(
-            spatie_laravel_contracts::http::Response::new(200, self.stream(media, conversion)?)
-                .header("content-type", content_type)?
-                .header(
-                    "content-disposition",
-                    &format!(
-                        "{}; filename*=UTF-8''{encoded}",
-                        if inline { "inline" } else { "attachment" }
-                    ),
-                )?
-                .header("x-content-type-options", "nosniff")?,
-        )
-    }
-    pub fn attachment(
-        &self,
-        media: &Media,
-        conversion: &str,
-    ) -> Result<spatie_laravel_contracts::http::Attachment> {
-        let response = self.response(media, conversion, false)?;
-        Ok(spatie_laravel_contracts::http::Attachment {
-            file_name: self
-                .get_path(media, conversion)?
-                .1
-                .rsplit('/')
-                .next()
-                .unwrap_or(&media.file_name)
-                .into(),
-            content_type: response.headers["content-type"].clone(),
-            body: response.body,
-        })
-    }
-    pub fn download_zip(&self, media: &[Media], output: impl Write) -> Result<()> {
-        self.download_zip_with_options(media, output, zip::write::SimpleFileOptions::default())
-    }
-    pub fn download_zip_with_options(
-        &self,
-        media: &[Media],
-        output: impl Write,
-        options: zip::write::SimpleFileOptions,
-    ) -> Result<()> {
-        let names = crate::archive::names(media, self.file_namer.as_ref())?;
-        crate::archive::write(
-            names
-                .into_iter()
-                .zip(media.iter().map(|media| self.stream(media, ""))),
-            output,
-            options,
-        )
-    }
-    pub fn zip_response(
-        &self,
-        media: &[Media],
-        file_name: &str,
-        options: zip::write::SimpleFileOptions,
-    ) -> Result<spatie_laravel_contracts::http::Response> {
-        validate_file_name(file_name)?;
-        let names = crate::archive::names(media, self.file_namer.as_ref())?;
-        let entries = names
-            .into_iter()
-            .zip(media)
-            .map(|(name, media)| Ok((name, self.stream(media, "")?)))
-            .collect::<Result<Vec<_>>>()?;
-        let encoded = url::form_urlencoded::byte_serialize(file_name.as_bytes())
-            .collect::<String>()
-            .replace('+', "%20");
-        Ok(spatie_laravel_contracts::http::Response::new(
-            200,
-            crate::archive::stream(entries, options),
-        )
-        .header("content-type", "application/zip")?
-        .header(
-            "content-disposition",
-            &format!("attachment; filename*=UTF-8''{encoded}"),
-        )?
-        .header("x-content-type-options", "nosniff")?)
-    }
-    pub fn delete_media(&mut self, id: i64) -> Result<()> {
-        let queue_name = outbox_name(Scheduling::Immediate, &self.config.queue_name);
-        if self.database.in_transaction() {
-            let media = self.find(id)?;
-            DatabaseQueue::new(self.database).push(
-                &queue_name,
-                Job {
-                    name: "media.cleanup".into(),
-                    payload: serde_json::to_value(&media)?,
-                },
-            )?;
-            self.database.delete("media", id)?;
-            return Ok(());
-        }
-        let remover = &self.file_remover;
-        let storage = &mut self.storage;
-        self.database.transaction(&mut |database| {
-            let row = database
-                .find("media", id)?
-                .ok_or_else(|| spatie_laravel_contracts::Error::NotFound(format!("media {id}")))?;
-            let media: Media = serde_json::from_value(row["data"].clone())?;
-            remover.remove(&media, storage).map_err(framework_error)?;
-            database.delete("media", id)?;
-            DatabaseQueue::new(database).push(
-                &queue_name,
-                Job {
-                    name: "media.event".into(),
-                    payload: serde_json::to_value(Event {
-                        name: "media.deleted".into(),
-                        payload: serde_json::to_value(&media)?,
-                    })?,
-                },
-            )?;
-            Ok(())
-        })?;
-        self.dispatch_outbox()?;
-        Ok(())
-    }
-    pub fn clear_media_collection(&mut self, owner: &ModelRef, collection: &str) -> Result<()> {
-        self.clear_media_collection_except(owner, collection, &[])
-    }
-    pub fn clear_media_collection_except(
-        &mut self,
-        owner: &ModelRef,
-        collection: &str,
-        excluded: &[i64],
-    ) -> Result<()> {
-        for media in self.get_media(owner, collection)? {
-            if !excluded.contains(&media.id) {
-                self.delete_media(media.id)?;
-            }
-        }
-        self.dispatch_event(Event {
-            name: "media.collection_cleared".into(),
-            payload: json!({"owner":owner,"collection":collection,"excluded":excluded}),
-        })?;
-        Ok(())
-    }
-    /// Call from the application's model-deletion hook; soft deletes should not call this.
-    pub fn delete_owner(&mut self, owner: &ModelRef, preserve_media: bool) -> Result<()> {
-        if !preserve_media {
-            self.clear_media_collection(owner, "*")?;
-        }
-        Ok(())
-    }
-    pub fn set_new_order(&mut self, owner: &ModelRef, ids: &[i64], start: i64) -> Result<()> {
-        let mut seen = BTreeSet::new();
-        let mut updates = Vec::new();
-        for (offset, id) in ids.iter().enumerate() {
-            let mut media = self.find(*id)?;
-            if media.owner != *owner || !seen.insert(id) {
-                return Err(Error::Invalid(
-                    "order requires distinct media owned by the model".into(),
-                ));
-            }
-            media.order_column = start
-                .checked_add(offset as i64)
-                .ok_or_else(|| Error::Invalid("order overflow".into()))?;
-            updates.push(media);
-        }
-        self.database.transaction(&mut |database| {
-            for snapshot in &updates {
-                let mut media = snapshot.clone();
-                media.revision = media.revision.checked_add(1).ok_or_else(|| {
-                    spatie_laravel_contracts::Error::Invalid("revision overflow".into())
-                })?;
-                if !database.compare_and_swap(
-                    "media",
-                    media.id,
-                    json!({"revision":snapshot.revision}).as_object().unwrap(),
-                    &attributes(&media).map_err(framework_error)?,
-                )? {
-                    return Err(spatie_laravel_contracts::Error::Invalid(format!(
-                        "media {} changed concurrently",
-                        media.id
-                    )));
-                }
-            }
-            Ok(())
-        })?;
-        Ok(())
-    }
-    pub fn move_media(
-        &mut self,
-        id: i64,
-        owner: &ModelRef,
-        collection: &str,
-        disk: Option<&str>,
-    ) -> Result<Media> {
-        let old = self.find(id)?;
-        let copy = self.copy_to(id, owner, collection, disk)?;
-        self.delete_media(old.id)?;
-        Ok(copy)
-    }
-    pub fn copy_to(
-        &mut self,
-        id: i64,
-        owner: &ModelRef,
-        collection: &str,
-        disk: Option<&str>,
-    ) -> Result<Media> {
-        let media = self.find(id)?;
-        let reader = self.stream(&media, "")?;
-        let mut adder = self
-            .add_media_from_stream(owner, media.file_name, reader)?
-            .using_name(media.name)
-            .set_order(media.order_column)
-            .with_custom_properties(media.custom_properties)
-            .add_custom_headers(media.custom_headers);
-        adder.manipulations = media.manipulations;
-        adder.to_media_collection(collection, disk)
-    }
-    pub fn rename_media(&mut self, id: i64, name: &str) -> Result<Media> {
-        validate_file_name(name)?;
-        self.validate_extension(name)?;
-        let storage = &mut self.storage;
-        let file_namer = &self.file_namer;
-        let queue = outbox_name(Scheduling::Immediate, &self.config.queue_name);
-        let now = self.clock.now().as_secs();
-        self.database.transaction(&mut |database| {
-            let row = database
-                .find("media", id)?
-                .ok_or_else(|| spatie_laravel_contracts::Error::NotFound(format!("media {id}")))?;
-            let mut media: Media = serde_json::from_value(row["data"].clone())?;
-            let previous = media.original_path.clone();
-            let directory = previous
-                .rsplit_once('/')
-                .ok_or_else(|| {
-                    spatie_laravel_contracts::Error::Invalid("original has no directory".into())
-                })?
-                .0;
-            let next = format!("{directory}/{name}");
-            if previous == next {
-                return Ok(());
-            }
-            let mut reader = storage
-                .read(&media.disk, &previous)
-                .map_err(framework_error)?;
-            storage
-                .write_with_headers(&media.disk, &next, &mut reader, &media.custom_headers)
-                .map_err(framework_error)?;
-            let mut obsolete = vec![(media.disk.clone(), previous)];
-            media.file_name = name.into();
-            media.original_path = next;
-            for (conversion, previous) in media.generated_conversions.clone() {
-                let extension = Path::new(&previous)
-                    .extension()
-                    .and_then(|value| value.to_str())
-                    .unwrap_or("");
-                let file_name = file_namer.conversion_file_name(&media, &conversion, extension);
-                validate_file_name(&file_name).map_err(framework_error)?;
-                let directory = previous
-                    .rsplit_once('/')
-                    .ok_or_else(|| {
-                        spatie_laravel_contracts::Error::Invalid(
-                            "conversion has no directory".into(),
-                        )
-                    })?
-                    .0;
-                let next = format!("{directory}/{file_name}");
-                if next == previous {
-                    continue;
-                }
-                let mut headers = media.custom_headers.clone();
-                headers.retain(|key, _| key.to_ascii_lowercase().replace('-', "") != "contenttype");
-                let mime = match extension {
-                    "jpg" | "jpeg" => "image/jpeg",
-                    "png" => "image/png",
-                    "webp" => "image/webp",
-                    "gif" => "image/gif",
-                    "avif" => "image/avif",
-                    "tif" | "tiff" => "image/tiff",
-                    "bmp" => "image/bmp",
-                    _ => "application/octet-stream",
-                };
-                headers.insert("content-type".into(), mime.into());
-                let mut reader = storage
-                    .read(&media.conversions_disk, &previous)
-                    .map_err(framework_error)?;
-                storage
-                    .write_with_headers(&media.conversions_disk, &next, &mut reader, &headers)
-                    .map_err(framework_error)?;
-                media.generated_conversions.insert(conversion, next);
-                obsolete.push((media.conversions_disk.clone(), previous));
-            }
-            media.revision = media.revision.checked_add(1).ok_or_else(|| {
-                spatie_laravel_contracts::Error::Invalid("revision overflow".into())
-            })?;
-            media.updated_at = now.max(media.updated_at.saturating_add(1));
-            database.update("media", id, &attributes(&media).map_err(framework_error)?)?;
-            DatabaseQueue::new(database).push(
-                &queue,
-                Job {
-                    name: "media.files_cleanup".into(),
-                    payload: json!({"media_id":id,"files":obsolete}),
-                },
-            )?;
-            Ok(())
-        })?;
-        self.dispatch_outbox()?;
-        self.find(id)
     }
     fn validate_extension(&self, name: &str) -> Result<()> {
         let parts: Vec<_> = name
@@ -955,20 +385,473 @@ impl<'a> MediaLibrary<'a> {
         }
         Ok(())
     }
-
+    pub async fn find(&self, id: i64) -> Result<Media> {
+        Ok(MediaRecord::query()
+            .find(id)
+            .await?
+            .ok_or(Error::NotFound(id))?
+            .data)
+    }
+    pub async fn get_media(&self, owner: &ModelRef, collection: &str) -> Result<Vec<Media>> {
+        let mut query = MediaRecord::query()
+            .filter(MediaRecord::owner_kind.eq(&owner.kind))
+            .filter(MediaRecord::owner_id.eq(owner.stored_key()?));
+        if collection != "*" {
+            query = query.filter(MediaRecord::collection_name.eq(collection));
+        }
+        let mut media: Vec<_> = query.get().await?.into_iter().map(|row| row.data).collect();
+        media.sort_by_key(|media| (media.order_column, media.id));
+        Ok(media)
+    }
+    pub async fn find_as<M: serde::de::DeserializeOwned>(&self, id: i64) -> Result<M> {
+        Ok(serde_json::from_value(serde_json::to_value(
+            self.find(id).await?,
+        )?)?)
+    }
+    pub async fn save_as<M: Serialize + serde::de::DeserializeOwned>(
+        &self,
+        model: &mut M,
+    ) -> Result<()> {
+        let mut media: Media = serde_json::from_value(serde_json::to_value(&*model)?)?;
+        self.save(&mut media).await?;
+        *model = serde_json::from_value(serde_json::to_value(media)?)?;
+        Ok(())
+    }
+    pub async fn get_media_filtered(
+        &self,
+        owner: &ModelRef,
+        collection: &str,
+        filter: impl Fn(&Media) -> bool,
+    ) -> Result<Vec<Media>> {
+        Ok(self
+            .get_media(owner, collection)
+            .await?
+            .into_iter()
+            .filter(filter)
+            .collect())
+    }
+    pub async fn get_first_media(
+        &self,
+        owner: &ModelRef,
+        collection: &str,
+    ) -> Result<Option<Media>> {
+        Ok(self.get_media(owner, collection).await?.into_iter().next())
+    }
+    pub async fn get_last_media(
+        &self,
+        owner: &ModelRef,
+        collection: &str,
+    ) -> Result<Option<Media>> {
+        Ok(self.get_media(owner, collection).await?.pop())
+    }
+    pub async fn has_media(&self, owner: &ModelRef, collection: &str) -> Result<bool> {
+        Ok(!self.get_media(owner, collection).await?.is_empty())
+    }
+    pub async fn save(&self, media: &mut Media) -> Result<()> {
+        db::transaction(async |_| {
+            let existing = self.find(media.id).await?;
+            if existing.owner != media.owner || existing.collection_name != media.collection_name {
+                return Err(Error::Invalid(
+                    "use move_media to change the owner or collection".into(),
+                )
+                .into());
+            }
+            if existing.original_path != media.original_path
+                || existing.disk != media.disk
+                || existing.conversions_disk != media.conversions_disk
+                || existing.file_name != media.file_name
+                || existing.uuid != media.uuid
+                || existing.generated_conversions != media.generated_conversions
+                || existing.responsive_images != media.responsive_images
+            {
+                return Err(Error::Invalid(
+                    "use move_media or rename_media to change storage identity".into(),
+                )
+                .into());
+            }
+            let mut next = media.clone();
+            next.revision = next
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| Error::Invalid("revision overflow".into()))?;
+            next.updated_at = now().max(existing.updated_at.saturating_add(1));
+            let changed = MediaRecord::query()
+                .filter(MediaRecord::id.eq(media.id))
+                .filter(MediaRecord::revision.eq(media.revision))
+                .update()
+                .revision(next.revision)
+                .data(next.clone())
+                .await?;
+            if changed != 1 {
+                return Err(Error::Conflict(media.id).into());
+            }
+            if existing.manipulations != next.manipulations {
+                self.schedule(&next, false).await?;
+            }
+            Ok(())
+        })
+        .await?;
+        *media = self.find(media.id).await?;
+        Ok(())
+    }
+    async fn event(&self, name: &str, media: &Media) -> Result<()> {
+        MediaEvent {
+            name: name.into(),
+            media: media.clone(),
+        }
+        .dispatch()
+        .await?;
+        Ok(())
+    }
+    pub fn get_path<'a>(&self, media: &'a Media, conversion: &str) -> Result<(&'a str, &'a str)> {
+        if conversion.is_empty() {
+            Ok((&media.disk, &media.original_path))
+        } else {
+            Ok((
+                &media.conversions_disk,
+                media
+                    .generated_conversions
+                    .get(conversion)
+                    .ok_or_else(|| Error::Conversion(conversion.into()))?,
+            ))
+        }
+    }
+    async fn url_for(&self, disk: &str, path: &str, updated_at: u64) -> Result<String> {
+        let version = self.config.version_urls.then_some(updated_at);
+        if let Some(generator) = &self.url_generator {
+            return generator.url(disk, path, version);
+        }
+        let mut url = storage::disk(disk)?.url(path).await?;
+        if let Some(version) = version {
+            url.push(if url.contains('?') { '&' } else { '?' });
+            url.push_str(&format!("v={version}"));
+        }
+        Ok(url)
+    }
+    pub async fn get_url(&self, media: &Media, conversion: &str) -> Result<String> {
+        let (disk, path) = self.get_path(media, conversion)?;
+        self.url_for(disk, path, media.updated_at).await
+    }
+    pub async fn get_available_url(&self, media: &Media, conversions: &[&str]) -> Result<String> {
+        for conversion in conversions {
+            if media.has_generated_conversion(conversion) {
+                return self.get_url(media, conversion).await;
+            }
+        }
+        self.get_url(media, "").await
+    }
+    pub async fn get_temporary_url(
+        &self,
+        media: &Media,
+        conversion: &str,
+        expires_at: u64,
+    ) -> Result<String> {
+        let (disk, path) = self.get_path(media, conversion)?;
+        if let Some(generator) = &self.url_generator {
+            return generator.temporary_url(disk, path, expires_at);
+        }
+        let seconds =
+            i64::try_from(expires_at).map_err(|_| Error::Invalid("expiry overflow".into()))?;
+        let expires = laravel::time::Timestamp::from_second(seconds)
+            .map_err(|_| Error::Invalid("expiry overflow".into()))?;
+        Ok(storage::disk(disk)?.temporary_url(path, expires).await?)
+    }
+    pub async fn get_first_media_url(
+        &self,
+        owner: &ModelRef,
+        collection: &str,
+        conversion: &str,
+    ) -> Result<String> {
+        if let Some(media) = self.get_first_media(owner, collection).await? {
+            return self.get_url(&media, conversion).await;
+        }
+        Ok(self
+            .collection(owner, collection)
+            .fallback_urls
+            .get(conversion)
+            .cloned()
+            .unwrap_or_default())
+    }
+    pub async fn get_first_media_path(
+        &self,
+        owner: &ModelRef,
+        collection: &str,
+        conversion: &str,
+    ) -> Result<String> {
+        if let Some(media) = self.get_first_media(owner, collection).await? {
+            return Ok(self.get_path(&media, conversion)?.1.into());
+        }
+        Ok(self
+            .collection(owner, collection)
+            .fallback_paths
+            .get(conversion)
+            .cloned()
+            .unwrap_or_default())
+    }
+    pub async fn download(&self, media: &Media, conversion: &str) -> Result<Download> {
+        let (disk, path) = self.get_path(media, conversion)?;
+        let bytes = storage::disk(disk)?
+            .get_with_limit(path, self.config.max_file_size)
+            .await?
+            .to_vec();
+        Ok(Download {
+            file_name: path.rsplit('/').next().unwrap_or(&media.file_name).into(),
+            content_type: file_format::FileFormat::from_bytes(&bytes)
+                .media_type()
+                .into(),
+            bytes,
+        })
+    }
+    pub async fn stream(
+        &self,
+        media: &Media,
+        conversion: &str,
+    ) -> Result<laravel::storage::ReadFile> {
+        let (disk, path) = self.get_path(media, conversion)?;
+        Ok(storage::disk(disk)?.read_stream(path).await?)
+    }
+    pub fn response(
+        &self,
+        media: &Media,
+        conversion: &str,
+        inline: bool,
+    ) -> Result<laravel::storage::FileResponse> {
+        let (disk, path) = self.get_path(media, conversion)?;
+        let disk = storage::disk(disk)?;
+        Ok(if inline {
+            disk.response(path)?
+        } else {
+            disk.download(path)?
+        })
+    }
+    pub fn attachment(&self, media: &Media, conversion: &str) -> Result<laravel::mail::Attachment> {
+        let (disk, path) = self.get_path(media, conversion)?;
+        Ok(laravel::mail::Attachment::from_storage_disk(disk, path))
+    }
+    pub fn add_media_from_upload<'a>(
+        &'a self,
+        owner: &ModelRef,
+        upload: &laravel::http::UploadedFile,
+    ) -> Result<FileAdder<'a>> {
+        self.add_media_from_stream(
+            owner,
+            upload.client_name(),
+            std::fs::File::open(upload.path())?,
+        )
+    }
+    async fn zip_entries(&self, media: &[Media]) -> Result<Vec<(String, Box<dyn Read + Send>)>> {
+        use futures_util::TryStreamExt;
+        use tokio::io::AsyncWriteExt;
+        let names = crate::archive::names(media, self.file_namer.as_ref())?;
+        let mut entries = Vec::new();
+        for (name, media) in names.into_iter().zip(media) {
+            let mut file = self.stream(media, "").await?;
+            let temporary = tempfile::NamedTempFile::new()?;
+            let mut writer = tokio::fs::File::from_std(temporary.reopen()?);
+            while let Some(chunk) = file.stream.try_next().await? {
+                writer.write_all(&chunk).await?;
+            }
+            writer.flush().await?;
+            entries.push((name, Box::new(temporary) as Box<dyn Read + Send>));
+        }
+        Ok(entries)
+    }
+    pub async fn download_zip(&self, media: &[Media], output: impl Write) -> Result<()> {
+        self.download_zip_with_options(media, output, zip::write::SimpleFileOptions::default())
+            .await
+    }
+    pub async fn download_zip_with_options(
+        &self,
+        media: &[Media],
+        output: impl Write,
+        options: zip::write::SimpleFileOptions,
+    ) -> Result<()> {
+        crate::archive::write(
+            self.zip_entries(media)
+                .await?
+                .into_iter()
+                .map(|(name, reader)| (name, Ok(reader))),
+            output,
+            options,
+        )
+    }
+    pub async fn zip_response(
+        &self,
+        media: &[Media],
+        file_name: &str,
+        options: zip::write::SimpleFileOptions,
+    ) -> Result<laravel::http::Streamed> {
+        validate_file_name(file_name)?;
+        let mut reader = crate::archive::stream(self.zip_entries(media).await?, options);
+        let encoded = url::form_urlencoded::byte_serialize(file_name.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20");
+        Ok(laravel::http::Streamed::channel(move |sender| async move {
+            loop {
+                let (returned, bytes) = tokio::task::spawn_blocking(move || {
+                    let mut bytes = vec![0; 65536];
+                    let size = reader.read(&mut bytes)?;
+                    bytes.truncate(size);
+                    Ok::<_, std::io::Error>((reader, bytes))
+                })
+                .await
+                .map_err(std::io::Error::other)??;
+                reader = returned;
+                if bytes.is_empty() {
+                    break;
+                }
+                sender.send(bytes).await?;
+            }
+            Ok(())
+        })
+        .content_type("application/zip")
+        .with_header(
+            "content-disposition",
+            format!("attachment; filename*=UTF-8''{encoded}"),
+        ))
+    }
+    pub async fn delete_media(&self, id: i64) -> Result<()> {
+        db::transaction(async |_| {
+            let media = self.find(id).await?;
+            CleanupMedia {
+                media: media.clone(),
+            }
+            .dispatch()
+            .on_queue(&self.config.queue_name)
+            .await?;
+            MediaRecord::query()
+                .filter(MediaRecord::id.eq(id))
+                .delete()
+                .await?;
+            self.event("media.deleted", &media).await?;
+            Ok(())
+        })
+        .await?;
+        Ok(())
+    }
+    pub async fn clear_media_collection(&self, owner: &ModelRef, collection: &str) -> Result<()> {
+        self.clear_media_collection_except(owner, collection, &[])
+            .await
+    }
+    pub async fn clear_media_collection_except(
+        &self,
+        owner: &ModelRef,
+        collection: &str,
+        excluded: &[i64],
+    ) -> Result<()> {
+        for media in self.get_media(owner, collection).await? {
+            if !excluded.contains(&media.id) {
+                self.delete_media(media.id).await?;
+            }
+        }
+        Ok(())
+    }
+    /// Call from the owner's real `Hooks::deleting`, inside the owner's transaction.
+    pub async fn delete_owner(&self, owner: &ModelRef, preserve_media: bool) -> Result<()> {
+        if !preserve_media {
+            self.clear_media_collection(owner, "*").await?;
+        }
+        Ok(())
+    }
+    pub async fn set_new_order(&self, owner: &ModelRef, ids: &[i64], start: i64) -> Result<()> {
+        let mut seen = BTreeSet::new();
+        let mut updates = Vec::new();
+        for (offset, id) in ids.iter().enumerate() {
+            let mut media = self.find(*id).await?;
+            if media.owner != *owner || !seen.insert(*id) {
+                return Err(Error::Invalid(
+                    "order requires distinct media owned by the model".into(),
+                ));
+            }
+            media.order_column = start
+                .checked_add(offset as i64)
+                .ok_or_else(|| Error::Invalid("order overflow".into()))?;
+            updates.push(media);
+        }
+        db::transaction(async |_| {
+            for media in &mut updates {
+                self.save(media).await?;
+            }
+            Ok(())
+        })
+        .await?;
+        Ok(())
+    }
+    pub async fn copy_to(
+        &self,
+        id: i64,
+        owner: &ModelRef,
+        collection: &str,
+        disk: Option<&str>,
+    ) -> Result<Media> {
+        let media = self.find(id).await?;
+        let download = self.download(&media, "").await?;
+        let mut adder = self
+            .add_media_from_bytes(owner, &media.file_name, download.bytes)
+            .using_name(media.name)
+            .set_order(media.order_column)
+            .with_custom_properties(media.custom_properties);
+        adder.manipulations = media.manipulations;
+        adder.to_media_collection(collection, disk).await
+    }
+    pub async fn move_media(
+        &self,
+        id: i64,
+        owner: &ModelRef,
+        collection: &str,
+        disk: Option<&str>,
+    ) -> Result<Media> {
+        db::transaction(async |_| {
+            let copy = self.copy_to(id, owner, collection, disk).await?;
+            self.delete_media(id).await?;
+            Ok(copy)
+        })
+        .await
+        .map_err(Into::into)
+    }
+    pub async fn rename_media(&self, id: i64, name: &str) -> Result<Media> {
+        validate_file_name(name)?;
+        self.validate_extension(name)?;
+        let mut media = self.find(id).await?;
+        let previous = media.original_path.clone();
+        let directory = previous
+            .rsplit_once('/')
+            .ok_or_else(|| Error::Invalid("original has no directory".into()))?
+            .0;
+        let next = format!("{directory}/{}/{name}", uuid::Uuid::new_v4());
+        storage::disk(&media.disk)?.copy(&previous, &next).await?;
+        media.file_name = name.into();
+        media.original_path = next;
+        media.revision += 1;
+        media.updated_at = now().max(media.updated_at.saturating_add(1));
+        let changed = MediaRecord::query()
+            .filter(MediaRecord::id.eq(id))
+            .filter(MediaRecord::revision.eq(media.revision - 1))
+            .update()
+            .revision(media.revision)
+            .data(media.clone())
+            .await?;
+        if changed != 1 {
+            return Err(Error::Conflict(id));
+        }
+        let disk = media.disk.clone();
+        db::after_commit(move || async move { storage::disk(&disk)?.delete(&previous).await })
+            .await?;
+        Ok(media)
+    }
     fn conversions_for(&self, media: &Media) -> Vec<Conversion> {
         let mut conversions = BTreeMap::new();
-        let instance_conversions = self
-            .models
+        let model_conversions = self
+            .model_conversions
             .get(&(media.owner.kind.clone(), media.owner.id.clone()))
-            .map(|model| model.media_conversions(Some(media)))
+            .map(|generate| generate(media))
             .unwrap_or_default();
         for conversion in self
             .conversions
             .get(&media.owner.kind)
             .into_iter()
             .flatten()
-            .chain(instance_conversions.iter())
+            .chain(model_conversions.iter())
             .chain(
                 self.collection(&media.owner, &media.collection_name)
                     .conversions
@@ -981,239 +864,86 @@ impl<'a> MediaLibrary<'a> {
         }
         conversions.into_values().collect()
     }
-    fn conversion_jobs(&self, media: &Media, responsive: bool) -> Result<Vec<(Scheduling, Job)>> {
-        let mut jobs = Vec::new();
-        if !self.processor.supports(&media.mime_type) {
-            return Ok(jobs);
-        }
-        for mut conversion in self.conversions_for(media) {
-            if !self.config.queue_conversions_by_default
+    async fn schedule(&self, media: &Media, responsive: bool) -> Result<()> {
+        for conversion in self.conversions_for(media) {
+            conversion.validate()?;
+            let scheduling = if !self.config.queue_conversions_by_default
                 && conversion.scheduling == Scheduling::Queued
             {
-                conversion.scheduling = Scheduling::Immediate;
-            }
-            conversion.validate()?;
-            let job = Job {
-                name: "media.convert".into(),
-                payload: json!({"media_id":media.id,"conversion":conversion}),
+                Scheduling::Immediate
+            } else {
+                conversion.scheduling
             };
-            jobs.push((conversion.scheduling, job));
+            let job = MediaJob {
+                media_id: media.id,
+                conversion: Some(conversion),
+                responsive: false,
+            };
+            match scheduling {
+                Scheduling::Queued => {
+                    job.dispatch().on_queue(&self.config.queue_name).await?;
+                }
+                Scheduling::Deferred => {
+                    return Err(Error::Invalid(
+                        "deferred conversions are unsupported; use queued or immediate scheduling"
+                            .into(),
+                    ));
+                }
+                Scheduling::Immediate => {
+                    let library = self.clone();
+                    db::after_commit(move || async move {
+                        library
+                            .perform_conversion(job.media_id, job.conversion.as_ref().unwrap())
+                            .await?;
+                        Ok(())
+                    })
+                    .await?;
+                }
+            }
         }
         if responsive {
-            jobs.push((
-                self.config.responsive_images_scheduling,
-                Job {
-                    name: "media.responsive".into(),
-                    payload: json!({"media_id":media.id}),
-                },
-            ));
-        }
-        Ok(jobs)
-    }
-    pub fn handle_job(&mut self, job: &Job) -> Result<()> {
-        if job.name == "media.event" {
-            return Ok(self
-                .events
-                .dispatch(&serde_json::from_value(job.payload.clone())?)?);
-        }
-        if job.name == "media.source_cleanup" {
-            let (local, remote): (Option<PathBuf>, Option<(String, String)>) =
-                serde_json::from_value(job.payload.clone())?;
-            if let Some(path) = local {
-                match std::fs::remove_file(path) {
-                    Ok(()) => (),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-                    Err(error) => return Err(error.into()),
+            if self.config.responsive_images_scheduling == Scheduling::Deferred {
+                return Err(Error::Invalid("deferred responsive images are unsupported; use queued or immediate scheduling".into()));
+            }
+            if self.config.responsive_images_scheduling == Scheduling::Queued {
+                MediaJob {
+                    media_id: media.id,
+                    conversion: None,
+                    responsive: true,
                 }
+                .dispatch()
+                .on_queue(&self.config.queue_name)
+                .await?;
+            } else {
+                let library = self.clone();
+                let id = media.id;
+                db::after_commit(move || async move {
+                    library.generate_responsive_images(id, "").await?;
+                    Ok(())
+                })
+                .await?;
             }
-            if let Some((disk, path)) = remote {
-                self.storage.delete(&disk, &path)?;
-            }
-            return Ok(());
         }
-        if job.name == "media.cleanup" {
-            let media: Media = serde_json::from_value(job.payload.clone())?;
-            self.file_remover.remove(&media, &mut self.storage)?;
-            return self.event("media.deleted", &media);
-        }
-        if job.name == "media.files_cleanup" {
-            let id = job.payload["media_id"]
-                .as_i64()
-                .ok_or_else(|| Error::Invalid("job requires media_id".into()))?;
-            let files: Vec<(String, String)> =
-                serde_json::from_value(job.payload["files"].clone())?;
-            let storage = &mut self.storage;
-            self.database.transaction(&mut |database| {
-                let latest: Option<Media> = database
-                    .find("media", id)?
-                    .map(|row| serde_json::from_value(row["data"].clone()))
-                    .transpose()?;
-                for (disk, path) in &files {
-                    let referenced = latest.as_ref().is_some_and(|media| {
-                        (media.disk == *disk && media.original_path == *path)
-                            || (media.conversions_disk == *disk
-                                && (media
-                                    .generated_conversions
-                                    .values()
-                                    .any(|value| value == path)
-                                    || media
-                                        .responsive_images
-                                        .values()
-                                        .flatten()
-                                        .any(|image| image.path == *path)))
-                    });
-                    if !referenced {
-                        storage.delete(disk, path).map_err(framework_error)?;
-                    }
-                }
-                Ok(())
-            })?;
-            return Ok(());
-        }
-        if job.name == "media.responsive" {
-            let id = job.payload["media_id"]
-                .as_i64()
-                .ok_or_else(|| Error::Invalid("job requires media_id".into()))?;
-            return match self.find(id) {
-                Ok(_) => self.generate_responsive_images(id, ""),
-                Err(Error::NotFound(_)) => Ok(()),
-                Err(error) => Err(error),
-            };
-        }
-        if job.name != "media.convert" {
-            return Err(Error::Invalid(format!("unknown media job: {}", job.name)));
-        }
-        let id = job.payload["media_id"]
-            .as_i64()
-            .ok_or_else(|| Error::Invalid("job requires media_id".into()))?;
-        let conversion: Conversion = serde_json::from_value(job.payload["conversion"].clone())?;
-        match self.find(id) {
-            Ok(_) => self.perform_conversion(id, &conversion),
-            Err(Error::NotFound(_)) => Ok(()),
-            Err(error) => Err(error),
-        }
+        Ok(())
     }
-    /// Execute one at-least-once job. Use a lease longer than the processor timeout.
-    pub fn work_next(
-        &mut self,
-        queue: &mut dyn spatie_laravel_contracts::DurableQueue,
-        lease_seconds: u64,
-        retry_delay: u64,
-        max_attempts: u32,
-    ) -> Result<bool> {
-        if self.database.in_transaction() {
-            return Err(Error::Invalid(
-                "workers cannot run inside an application transaction".into(),
-            ));
-        }
-        let now = self.clock.now().as_secs();
-        let Some(reserved) = queue.reserve(&self.config.queue_name, now, lease_seconds)? else {
-            return Ok(false);
-        };
-        if let Err(error) = self.handle_job(&reserved.job) {
-            let available_at = now
-                .checked_add(retry_delay)
-                .ok_or_else(|| Error::Invalid("retry deadline overflow".into()))?;
-            queue.release(&reserved, available_at, &error.to_string(), max_attempts)?;
-            return Err(error);
-        }
-        queue.acknowledge(&reserved)?;
-        Ok(true)
-    }
-    pub fn work_outbox_next(
-        &mut self,
-        scheduling: Scheduling,
-        lease_seconds: u64,
-        retry_delay: u64,
-        max_attempts: u32,
-        forward: bool,
-    ) -> Result<bool> {
-        if self.database.in_transaction() {
-            return Err(Error::Invalid(
-                "workers cannot run inside an application transaction".into(),
-            ));
-        }
-        let queue_name = outbox_name(scheduling, &self.config.queue_name);
-        let now = self.clock.now().as_secs();
-        let Some(reserved) =
-            DatabaseQueue::new(self.database).reserve(&queue_name, now, lease_seconds)?
-        else {
-            return Ok(false);
-        };
-        let result = if forward {
-            match &mut self.queue {
-                Some(queue) => queue
-                    .push(&self.config.queue_name, reserved.job.clone())
-                    .map_err(Error::from),
-                None => Err(Error::Invalid("external queue is not configured".into())),
-            }
-        } else {
-            self.handle_job(&reserved.job)
-        };
-        let mut queue = DatabaseQueue::new(self.database);
-        if let Err(error) = result {
-            queue.release(
-                &reserved,
-                now.saturating_add(retry_delay),
-                &error.to_string(),
-                max_attempts,
-            )?;
-            return Err(error);
-        }
-        queue.acknowledge(&reserved)?;
-        Ok(true)
-    }
-    pub fn dispatch_outbox(&mut self) -> Result<usize> {
-        if self.database.in_transaction() || self.dispatching_outbox {
-            return Ok(0);
-        }
-        self.dispatching_outbox = true;
-        let result = (|| {
-            let mut count = 0;
-            while self.work_outbox_next(Scheduling::Immediate, 3600, 0, 10, false)? {
-                count += 1;
-            }
-            if self.queue.is_some() {
-                while self.work_outbox_next(Scheduling::Queued, 3600, 0, 10, true)? {
-                    count += 1;
-                }
-            }
-            Ok(count)
-        })();
-        self.dispatching_outbox = false;
-        result
-    }
-    /// Drain after the application's response. Pending jobs survive restarts.
-    pub fn run_deferred(&mut self) -> Result<usize> {
-        let mut completed = 0;
-        while self.work_outbox_next(Scheduling::Deferred, 3600, 0, 10, false)? {
-            completed += 1;
-        }
-        Ok(completed)
-    }
-    pub fn regenerate(&mut self, id: i64, names: &[&str], only_missing: bool) -> Result<Media> {
-        let media = self.find(id)?;
+    pub async fn regenerate(&self, id: i64, names: &[&str], only_missing: bool) -> Result<Media> {
+        let media = self.find(id).await?;
         for conversion in self.conversions_for(&media) {
             if (names.is_empty() || names.contains(&conversion.name.as_str()))
                 && (!only_missing || !media.has_generated_conversion(&conversion.name))
             {
-                self.perform_conversion(id, &conversion)?;
+                self.perform_conversion(id, &conversion).await?;
             }
         }
-        self.find(id)
+        self.find(id).await
     }
-    pub fn perform_conversion(&mut self, id: i64, conversion: &Conversion) -> Result<()> {
+    pub async fn perform_conversion(&self, id: i64, conversion: &Conversion) -> Result<()> {
         conversion.validate()?;
-        let mut media = self.find(id)?;
+        let mut media = self.find(id).await?;
         if !self.processor.supports(&media.mime_type) {
             return Ok(());
         }
-        let mut original = Vec::new();
-        self.storage
-            .read(&media.disk, &media.original_path)?
-            .take(self.config.max_file_size.saturating_add(1))
-            .read_to_end(&mut original)?;
-        self.validate_size(original.len() as u64)?;
+        let original = self.download(&media, "").await?.bytes;
         let mut conversion = conversion.clone();
         if conversion.keep_original_format {
             conversion.format = match media.mime_type.as_str() {
@@ -1236,263 +966,160 @@ impl<'a> MediaLibrary<'a> {
         );
         manipulations.extend(conversion.manipulations.clone());
         conversion.manipulations = manipulations;
-        self.event("media.conversion_will_start", &media)?;
-        let mut bytes = self
-            .processor
-            .convert(&original, &media.mime_type, &conversion)?;
-        if conversion.optimize {
-            let temporary = tempfile::Builder::new()
-                .suffix(&format!(".{}", conversion.format.extension()))
-                .tempfile()?;
-            std::fs::write(temporary.path(), &bytes)?;
-            spatie_image_optimizer::OptimizerChainFactory::with_quality(conversion.quality)?
-                .optimize(temporary.path())?;
-            bytes = crate::conversion::read_encoded(temporary.path())?;
-        }
+        self.event("media.conversion_will_start", &media).await?;
+        let processor = self.processor.clone();
+        let mime = media.mime_type.clone();
+        let options = conversion.clone();
+        let bytes = tokio::task::spawn_blocking(move || {
+            let mut bytes = processor.convert(&original, &mime, &options)?;
+            if options.optimize {
+                let temporary = tempfile::Builder::new()
+                    .suffix(&format!(".{}", options.format.extension()))
+                    .tempfile()?;
+                std::fs::write(temporary.path(), &bytes)?;
+                spatie_image_optimizer::OptimizerChainFactory::with_quality(options.quality)?
+                    .optimize(temporary.path())?;
+                bytes = crate::conversion::read_encoded(temporary.path())?;
+            }
+            Ok::<_, Error>(bytes)
+        })
+        .await
+        .map_err(|error| Error::Conversion(error.to_string()))??;
         let name = self.file_namer.conversion_file_name(
             &media,
             &conversion.name,
             conversion.format.extension(),
         );
         validate_file_name(&name)?;
+        // Each attempt writes a new key, so a stale worker cannot overwrite a newer conversion.
         let path = format!(
-            "{}/{}",
+            "{}/{}/{}",
             self.path_generator.conversions_directory(&media),
+            uuid::Uuid::new_v4(),
             name
         );
         validate_path(&path)?;
-        let storage = &mut self.storage;
-        let now = self.clock.now().as_secs();
-        let queue = outbox_name(Scheduling::Immediate, &self.config.queue_name);
-        self.database.transaction(&mut |database| {
-            let row = database
-                .find("media", id)?
-                .ok_or_else(|| spatie_laravel_contracts::Error::NotFound(format!("media {id}")))?;
-            let mut latest: Media = serde_json::from_value(row["data"].clone())?;
-            if latest.original_path != media.original_path
-                || latest.disk != media.disk
-                || latest.conversions_disk != media.conversions_disk
-                || latest.manipulations != media.manipulations
-            {
-                return Err(spatie_laravel_contracts::Error::Invalid(
-                    "media changed during conversion; retry".into(),
-                ));
-            }
-            let mut headers = latest.custom_headers.clone();
-            headers.retain(|name, _| name.to_ascii_lowercase().replace('-', "") != "contenttype");
-            headers.insert("content-type".into(), conversion.format.mime_type().into());
-            storage
-                .write_with_headers(
-                    &latest.conversions_disk,
-                    &path,
-                    &mut std::io::Cursor::new(&bytes),
-                    &headers,
-                )
-                .map_err(framework_error)?;
-            let previous = latest
-                .generated_conversions
-                .insert(conversion.name.clone(), path.clone());
-            latest.revision = latest.revision.checked_add(1).ok_or_else(|| {
-                spatie_laravel_contracts::Error::Invalid("revision overflow".into())
-            })?;
-            latest.updated_at = now.max(latest.updated_at.saturating_add(1));
-            database.update("media", id, &attributes(&latest).map_err(framework_error)?)?;
-            let mut outbox = DatabaseQueue::new(database);
-            if let Some(previous) = previous && previous != path {
-                outbox.push(&queue, Job { name: "media.files_cleanup".into(), payload: json!({"media_id":id,"files":[[latest.conversions_disk,previous]]}) })?;
-            }
-            outbox.push(&queue, Job { name:"media.event".into(), payload: serde_json::to_value(Event {name:"media.conversion_completed".into(),payload:serde_json::to_value(&latest)?})? })?;
-            media = latest;
-            Ok(())
-        })?;
-        if conversion.responsive {
-            self.generate_responsive_images(id, &conversion.name)?;
+        storage::disk(&media.conversions_disk)?
+            .put(&path, bytes)
+            .await?;
+        media
+            .generated_conversions
+            .insert(conversion.name.clone(), path);
+        let mut next = media.clone();
+        next.revision += 1;
+        next.updated_at = now().max(media.updated_at.saturating_add(1));
+        let changed = MediaRecord::query()
+            .filter(MediaRecord::id.eq(id))
+            .filter(MediaRecord::revision.eq(media.revision))
+            .update()
+            .revision(next.revision)
+            .data(next.clone())
+            .await?;
+        if changed != 1 {
+            return Err(Error::Conflict(id));
         }
-        self.dispatch_outbox()?;
+        self.event("media.conversion_completed", &next).await?;
+        if conversion.responsive {
+            self.generate_responsive_images(id, &conversion.name)
+                .await?;
+        }
         Ok(())
     }
-    pub fn generate_responsive_images(&mut self, id: i64, conversion: &str) -> Result<()> {
-        let mut media = self.find(id)?;
-        let mut bytes = Vec::new();
-        self.stream(&media, conversion)?
-            .take(self.config.max_file_size.saturating_add(1))
-            .read_to_end(&mut bytes)?;
-        self.validate_size(bytes.len() as u64)?;
-        let mut mime = file_format::FileFormat::from_bytes(&bytes)
-            .media_type()
-            .to_owned();
-        let mut size = image::ImageReader::new(std::io::Cursor::new(&bytes))
+    pub async fn generate_responsive_images(&self, id: i64, conversion: &str) -> Result<()> {
+        let mut media = self.find(id).await?;
+        let download = self.download(&media, conversion).await?;
+        let bytes = download.bytes;
+        let (width, height) = image::ImageReader::new(std::io::Cursor::new(&bytes))
             .with_guessed_format()?
-            .into_dimensions();
-        if size.is_err() {
-            if !self.processor.supports(&mime) {
-                return Ok(());
-            }
-            bytes = self.processor.convert(
-                &bytes,
-                &mime,
-                &Conversion::new("responsive-source")
-                    .format(crate::OutputFormat::Jpeg)
-                    .non_optimized(),
-            )?;
-            mime = "image/jpeg".into();
-            size = image::ImageReader::new(std::io::Cursor::new(&bytes))
-                .with_guessed_format()?
-                .into_dimensions();
-        }
-        let (source_width, source_height) = size?;
-        crate::conversion::dimensions(source_width, source_height)?;
-        let widths = self
-            .width_calculator
-            .widths(bytes.len() as u64, source_width, source_height);
+            .into_dimensions()?;
+        crate::conversion::dimensions(width, height)?;
         let mut generated = Vec::new();
-        let mut outputs = Vec::new();
-        for width in widths {
-            if width == 0 || width > source_width {
+        for target in self
+            .width_calculator
+            .widths(bytes.len() as u64, width, height)
+        {
+            if target == 0 || target > width {
                 return Err(Error::Invalid(
                     "responsive width must be within the original width".into(),
                 ));
             }
-            let conversion_options = Conversion::new("responsive")
-                .width(width)
+            let options = Conversion::new("responsive")
+                .width(target)
                 .format(crate::OutputFormat::Jpeg)
                 .non_queued()
                 .non_optimized();
-            let output = self.processor.convert(&bytes, &mime, &conversion_options)?;
+            let output = self
+                .processor
+                .convert(&bytes, &download.content_type, &options)?;
             let (_, height) = image::ImageReader::new(std::io::Cursor::new(&output))
                 .with_guessed_format()?
                 .into_dimensions()?;
             let path = format!(
-                "{}/{}-{}-{}x{}.jpg",
+                "{}/{}-{target}x{height}.jpg",
                 self.path_generator.responsive_directory(&media),
-                if conversion.is_empty() {
-                    "original"
-                } else {
-                    conversion
-                },
-                media.uuid,
-                width,
-                height
+                uuid::Uuid::new_v4()
             );
             validate_path(&path)?;
-            let mut temporary = tempfile::tempfile()?;
-            temporary.write_all(&output)?;
-            outputs.push(temporary);
+            storage::disk(&media.conversions_disk)?
+                .put(&path, output)
+                .await?;
             generated.push(ResponsiveImage {
                 path,
-                width,
+                width: target,
                 height,
             });
         }
-        let placeholder = self
-            .config
-            .tiny_placeholders
-            .then(|| self.placeholder.generate(&bytes))
-            .transpose()?;
-        let storage = &mut self.storage;
-        let queue = outbox_name(Scheduling::Immediate, &self.config.queue_name);
-        let now = self.clock.now().as_secs();
-        self.database.transaction(&mut |database| {
-            let row = database
-                .find("media", id)?
-                .ok_or_else(|| spatie_laravel_contracts::Error::NotFound(format!("media {id}")))?;
-            let mut latest: Media = serde_json::from_value(row["data"].clone())?;
-            if latest.original_path != media.original_path
-                || latest.disk != media.disk
-                || latest.conversions_disk != media.conversions_disk
-                || latest.manipulations != media.manipulations
-                || latest.generated_conversions.get(conversion)
-                    != media.generated_conversions.get(conversion)
-            {
-                return Err(spatie_laravel_contracts::Error::Invalid(
-                    "media changed while generating responsive images; retry".into(),
-                ));
-            }
-            let mut headers = latest.custom_headers.clone();
-            headers.retain(|name, _| name.to_ascii_lowercase().replace('-', "") != "contenttype");
-            headers.insert("content-type".into(), "image/jpeg".into());
-            for (image, output) in generated.iter().zip(&mut outputs) {
-                output
-                    .rewind()
-                    .map_err(|error| framework_error(error.into()))?;
-                storage
-                    .write_with_headers(&latest.conversions_disk, &image.path, output, &headers)
-                    .map_err(framework_error)?;
-            }
-            let old = latest
-                .responsive_images
-                .insert(conversion.into(), generated.clone());
-            if let Some(placeholder) = &placeholder {
-                latest
-                    .placeholders
-                    .insert(conversion.into(), placeholder.clone());
-            }
-            latest.revision = latest.revision.checked_add(1).ok_or_else(|| {
-                spatie_laravel_contracts::Error::Invalid("revision overflow".into())
-            })?;
-            latest.updated_at = now.max(latest.updated_at.saturating_add(1));
-            database.update("media", id, &attributes(&latest).map_err(framework_error)?)?;
-            let files: Vec<_> = old
-                .into_iter()
-                .flatten()
-                .filter(|image| !generated.iter().any(|new| new.path == image.path))
-                .map(|image| (latest.conversions_disk.clone(), image.path))
-                .collect();
-            let mut outbox = DatabaseQueue::new(database);
-            if !files.is_empty() {
-                outbox.push(
-                    &queue,
-                    Job {
-                        name: "media.files_cleanup".into(),
-                        payload: json!({"media_id":id,"files":files}),
-                    },
-                )?;
-            }
-            outbox.push(
-                &queue,
-                Job {
-                    name: "media.event".into(),
-                    payload: serde_json::to_value(Event {
-                        name: "media.responsive_images_generated".into(),
-                        payload: serde_json::to_value(&latest)?,
-                    })?,
-                },
-            )?;
-            media = latest;
-            Ok(())
-        })?;
-        self.dispatch_outbox()?;
-        Ok(())
+        media.responsive_images.insert(conversion.into(), generated);
+        if self.config.tiny_placeholders {
+            media
+                .placeholders
+                .insert(conversion.into(), self.placeholder.generate(&bytes)?);
+        }
+        let revision = media.revision;
+        media.revision += 1;
+        media.updated_at = now().max(media.updated_at.saturating_add(1));
+        let changed = MediaRecord::query()
+            .filter(MediaRecord::id.eq(id))
+            .filter(MediaRecord::revision.eq(revision))
+            .update()
+            .revision(media.revision)
+            .data(media.clone())
+            .await?;
+        if changed != 1 {
+            return Err(Error::Conflict(id));
+        }
+        self.event("media.responsive_images_generated", &media)
+            .await
     }
-    pub fn srcset(&self, media: &Media, conversion: &str) -> Result<String> {
-        media
+    pub async fn srcset(&self, media: &Media, conversion: &str) -> Result<String> {
+        let mut entries = Vec::new();
+        for image in media
             .responsive_images
             .get(conversion)
             .into_iter()
             .flatten()
-            .map(|image| {
-                Ok(format!(
-                    "{} {}w",
-                    self.url_for(&media.conversions_disk, &image.path, media.updated_at)?,
-                    image.width
-                ))
-            })
-            .collect::<Result<Vec<_>>>()
-            .map(|entries| entries.join(", "))
+        {
+            entries.push(format!(
+                "{} {}w",
+                self.url_for(&media.conversions_disk, &image.path, media.updated_at)
+                    .await?,
+                image.width
+            ));
+        }
+        Ok(entries.join(", "))
     }
-    pub fn img(
+    pub async fn img(
         &self,
         media: &Media,
         conversion: &str,
         attributes: &[(&str, &str)],
     ) -> Result<String> {
-        let src = self.get_url(media, conversion)?;
         let mut html = format!(
             "<img src=\"{}\" alt=\"{}\"",
-            escape(&src),
+            escape(&self.get_url(media, conversion).await?),
             escape(&media.name)
         );
-        let srcset = self.srcset(media, conversion)?;
+        let srcset = self.srcset(media, conversion).await?;
         if !srcset.is_empty() {
             html.push_str(&format!(" srcset=\"{}\" sizes=\"100vw\"", escape(&srcset)));
         }
@@ -1500,7 +1127,7 @@ impl<'a> MediaLibrary<'a> {
             if name.is_empty()
                 || !name
                     .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
                 || name.to_ascii_lowercase().starts_with("on")
                 || matches!(
                     name.to_ascii_lowercase().as_str(),
@@ -1550,14 +1177,13 @@ impl<'a> MediaLibrary<'a> {
     }
 }
 
-pub struct FileAdder<'b, 'a> {
-    library: &'b mut MediaLibrary<'a>,
+pub struct FileAdder<'a> {
+    library: &'a MediaLibrary,
     owner: ModelRef,
     file_name: String,
     input: Input,
     name: Option<String>,
     custom_properties: Value,
-    custom_headers: BTreeMap<String, String>,
     manipulations: BTreeMap<String, Vec<crate::Manipulation>>,
     source: Option<PathBuf>,
     disk_source: Option<(String, String)>,
@@ -1566,13 +1192,8 @@ pub struct FileAdder<'b, 'a> {
     responsive: bool,
     order: Option<i64>,
 }
-impl<'b, 'a> FileAdder<'b, 'a> {
-    fn new(
-        library: &'b mut MediaLibrary<'a>,
-        owner: ModelRef,
-        file_name: String,
-        input: Input,
-    ) -> Self {
+impl<'a> FileAdder<'a> {
+    fn new(library: &'a MediaLibrary, owner: ModelRef, file_name: String, input: Input) -> Self {
         Self {
             library,
             owner,
@@ -1580,7 +1201,6 @@ impl<'b, 'a> FileAdder<'b, 'a> {
             input,
             name: None,
             custom_properties: json!({}),
-            custom_headers: BTreeMap::new(),
             manipulations: BTreeMap::new(),
             source: None,
             disk_source: None,
@@ -1606,10 +1226,6 @@ impl<'b, 'a> FileAdder<'b, 'a> {
         self.custom_properties = properties;
         self
     }
-    pub fn add_custom_headers(mut self, headers: BTreeMap<String, String>) -> Self {
-        self.custom_headers = headers;
-        self
-    }
     pub fn with_manipulations(
         mut self,
         name: impl Into<String>,
@@ -1630,7 +1246,11 @@ impl<'b, 'a> FileAdder<'b, 'a> {
         self.order = Some(order);
         self
     }
-    pub fn to_media_collection(mut self, collection: &str, disk: Option<&str>) -> Result<Media> {
+    pub async fn to_media_collection(
+        mut self,
+        collection: &str,
+        disk: Option<&str>,
+    ) -> Result<Media> {
         let library = self.library;
         validate_file_name(&self.file_name)?;
         library.validate_extension(&self.file_name)?;
@@ -1639,25 +1259,8 @@ impl<'b, 'a> FileAdder<'b, 'a> {
         if !self.custom_properties.is_object() {
             return Err(Error::Invalid("custom properties must be an object".into()));
         }
-        if self.custom_headers.iter().any(|(name, value)| {
-            name.is_empty()
-                || !name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"-:".contains(&byte))
-                || value.contains(['\r', '\n', '\0'])
-        }) {
-            return Err(Error::Invalid("invalid custom remote headers".into()));
-        }
         let options = library.collection(&self.owner, collection);
         let mime = self.input.mime()?;
-        if !self
-            .custom_headers
-            .keys()
-            .any(|name| name.to_ascii_lowercase().replace('-', "") == "contenttype")
-        {
-            self.custom_headers
-                .insert("content-type".into(), mime.clone());
-        }
         let info = FileInfo {
             file_name: &self.file_name,
             mime_type: &mime,
@@ -1680,23 +1283,10 @@ impl<'b, 'a> FileAdder<'b, 'a> {
             .or(options.conversions_disk.clone())
             .or(library.config.conversions_disk.clone())
             .unwrap_or_else(|| disk.clone());
-        for disk in [&disk, &conversions_disk] {
-            if !library.storage.contains_disk(disk) {
-                return Err(Error::Disk(disk.clone()));
-            }
-        }
-        let now = library.clock.now().as_secs();
-        let mut existing = library.get_media(&self.owner, collection)?;
-        let order = match self.order {
-            Some(order) => order,
-            None => existing
-                .iter()
-                .map(|media| media.order_column)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)
-                .ok_or_else(|| Error::Invalid("order overflow".into()))?,
-        };
+        storage::disk(&disk)?;
+        storage::disk(&conversions_disk)?;
+        self.input.rewind()?;
+        let timestamp = now();
         let name = self.name.unwrap_or_else(|| {
             Path::new(&self.file_name)
                 .file_stem()
@@ -1707,7 +1297,7 @@ impl<'b, 'a> FileAdder<'b, 'a> {
         let mut media = Media {
             id: 0,
             revision: 0,
-            attributes: Attributes::new(),
+            attributes: Default::default(),
             uuid: uuid::Uuid::new_v4(),
             owner: self.owner,
             collection_name: collection.into(),
@@ -1717,94 +1307,111 @@ impl<'b, 'a> FileAdder<'b, 'a> {
             disk,
             conversions_disk,
             size,
-            order_column: order,
+            order_column: self.order.unwrap_or(0),
             custom_properties: self.custom_properties,
-            custom_headers: self.custom_headers,
             manipulations: self.manipulations,
             original_path: String::new(),
             generated_conversions: BTreeMap::new(),
             responsive_images: BTreeMap::new(),
             placeholders: BTreeMap::new(),
-            created_at: now,
-            updated_at: now,
+            created_at: timestamp,
+            updated_at: timestamp,
         };
-        let jobs = library.conversion_jobs(&media, self.responsive || options.responsive)?;
-        let queue_name = library.config.queue_name.clone();
-        let storage = &mut library.storage;
-        let generator = &library.path_generator;
-        let mut written = false;
-        let result = library.database.transaction(&mut |database| {
-            existing = database.query("media", &Query { equals: json!({"owner_kind":media.owner.kind,"owner_id":media.owner.id,"collection_name":collection}).as_object().unwrap().clone(), ..Query::default() })?.into_iter().map(|row| serde_json::from_value(row["data"].clone()).map_err(spatie_laravel_contracts::Error::from)).collect::<spatie_laravel_contracts::Result<Vec<Media>>>()?;
-            existing.sort_by_key(|media| (media.order_column, media.id));
-            if self.order.is_none() { media.order_column = existing.iter().map(|media| media.order_column).max().unwrap_or(0).checked_add(1).ok_or_else(|| spatie_laravel_contracts::Error::Invalid("order overflow".into()))?; }
-            media.id = database.insert("media", &attributes(&media).map_err(framework_error)?)?;
-            media.original_path = format!("{}/{}", generator.directory(&media), media.file_name);
-            validate_path(&media.original_path).map_err(framework_error)?;
-            self.input
-                .rewind()
-                .map_err(|error| framework_error(error.into()))?;
-            storage
-                .write_with_headers(&media.disk, &media.original_path, &mut self.input, &media.custom_headers)
-                .map_err(framework_error)?;
-            written = true;
-            database.update(
-                "media",
-                media.id,
-                &attributes(&media).map_err(framework_error)?,
-            )?;
-            DatabaseQueue::new(database).push(&outbox_name(Scheduling::Immediate, &queue_name), Job { name: "media.event".into(), payload: serde_json::to_value(Event { name: "media.added".into(), payload: serde_json::to_value(&media)? })? })?;
-            let disk_source = self.disk_source.as_ref().filter(|(disk, path)| {
-                *disk != media.disk || *path != media.original_path
-            });
-            if !self.preserve && (self.source.is_some() || disk_source.is_some()) {
-                DatabaseQueue::new(database).push(&outbox_name(Scheduling::Immediate, &queue_name), Job { name: "media.source_cleanup".into(), payload: serde_json::to_value((&self.source, disk_source))? })?;
+        let result = db::transaction(async |_| {
+            let existing = library.get_media(&media.owner, collection).await?;
+            if self.order.is_none() {
+                media.order_column = existing
+                    .iter()
+                    .map(|media| media.order_column)
+                    .max()
+                    .unwrap_or(0)
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Invalid("order overflow".into()))?;
             }
-            for (scheduling, job) in &jobs {
-                let mut job = job.clone();
-                job.payload["media_id"] = json!(media.id);
-                DatabaseQueue::new(database).push(&outbox_name(*scheduling, &queue_name), job)?;
-            }
-            if let Some(maximum) = options.keep_latest {
-                let remove = existing.len().saturating_add(1).saturating_sub(maximum.get());
-                for old in existing.iter().take(remove) {
-                    DatabaseQueue::new(database).push(&outbox_name(Scheduling::Immediate, &queue_name), Job { name: "media.cleanup".into(), payload: serde_json::to_value(old)? })?;
-                    database.delete("media", old.id)?;
+            let mut row = create!(MediaRecord {
+                owner_kind: media.owner.kind.clone(),
+                owner_id: media.owner.stored_key()?,
+                collection_name: collection,
+                revision: 0,
+                data: media.clone()
+            })
+            .await?;
+            media.id = row.id;
+            // UUID keys don't depend on a rolled-back sequence value being reused.
+            media.original_path = format!(
+                "{}/{}/{}",
+                library.path_generator.directory(&media),
+                media.uuid,
+                media.file_name
+            );
+            validate_path(&media.original_path)?;
+            let disk = storage::disk(&media.disk)?;
+            match &mut self.input {
+                Input::Bytes(bytes) => {
+                    disk.put(&media.original_path, bytes.get_ref().clone())
+                        .await?
+                }
+                Input::Spool(file) => {
+                    disk.write_stream(
+                        &media.original_path,
+                        tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(
+                            file.reopen()?,
+                        )),
+                    )
+                    .await?
                 }
             }
+            update!(row {
+                data: media.clone()
+            })
+            .await?;
+            library
+                .schedule(&media, self.responsive || options.responsive)
+                .await?;
+            if let Some(maximum) = options.keep_latest {
+                let remove = existing
+                    .len()
+                    .saturating_add(1)
+                    .saturating_sub(maximum.get());
+                for old in existing.iter().take(remove) {
+                    library.delete_media(old.id).await?;
+                }
+            }
+            library.event("media.added", &media).await?;
+            if !self.preserve {
+                let source = self.source.clone();
+                let remote = self.disk_source.clone();
+                db::after_commit(move || async move {
+                    if let Some(path) = source {
+                        tokio::fs::remove_file(path).await?;
+                    }
+                    if let Some((disk, path)) = remote {
+                        storage::disk(&disk)?.delete(&path).await?;
+                    }
+                    Ok(())
+                })
+                .await?;
+            }
             Ok(())
-        });
+        })
+        .await;
         if let Err(error) = result {
-            if written {
-                library.storage.delete(&media.disk, &media.original_path)?;
+            // AfterCommitError means the row is durable; never delete its original.
+            if !media.original_path.is_empty()
+                && MediaRecord::query().find(media.id).await?.is_none()
+            {
+                storage::disk(&media.disk)?
+                    .delete(&media.original_path)
+                    .await?;
             }
             return Err(error.into());
         }
-        library.dispatch_outbox()?;
-        match library.find(media.id) {
-            Err(Error::NotFound(_)) => Ok(media),
-            result => result,
-        }
+        library.find(media.id).await
     }
 }
 
-fn attributes(media: &Media) -> Result<Attributes> {
-    Ok(json!({"owner_kind":media.owner.kind,"owner_id":media.owner.id,"collection_name":media.collection_name,"revision":media.revision,"data":media}).as_object().unwrap().clone())
-}
-pub(crate) fn outbox_name(scheduling: Scheduling, queue: &str) -> String {
-    format!(
-        "media.{queue}.{}",
-        match scheduling {
-            Scheduling::Immediate => "immediate",
-            Scheduling::Queued => "queued",
-            Scheduling::Deferred => "deferred",
-        }
-    )
-}
-fn framework_error(error: Error) -> spatie_laravel_contracts::Error {
-    match error {
-        Error::Framework(error) => error,
-        error => spatie_laravel_contracts::Error::Backend(error.to_string()),
-    }
+fn now() -> u64 {
+    laravel::now().timestamp().as_second().max(0) as u64
 }
 fn escape(value: &str) -> String {
     value

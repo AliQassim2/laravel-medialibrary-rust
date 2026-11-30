@@ -6,10 +6,10 @@ weight: 5
 By default, files will be stored inside a directory that uses the `id` of its `Media` object as a name. Converted images will be stored inside a directory named `conversions`. Responsive images go in `responsive-images`:
 
 ```text
-1/photo.jpg
-1/conversions/photo-thumb.jpg
-1/responsive-images/...
-2/photo.jpg
+1/{uuid}/photo.jpg
+1/conversions/{attempt-uuid}/photo-thumb.jpg
+1/responsive-images/{uuid}-320x200.jpg
+2/{uuid}/photo.jpg
 ```
 
 Putting files inside their own folders guarantees that files with the same name can be added without any problems.

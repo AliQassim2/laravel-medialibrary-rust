@@ -1,75 +1,52 @@
 ---
-title: Base installation
+title: Installation and setup
 weight: 4
 ---
 
-Media Library can be installed via Cargo. Add the package to your application's `Cargo.toml`:
+This private package requires Rust 1.99+ and `laravel-rust = 0.1.0`. It is not published. Add a path dependency next to your application:
 
 ```toml
 [dependencies]
-spatie-medialibrary = { git = "https://github.com/spatie/laravel-medialibrary-rust", branch = "main" }
+laravel = { package = "laravel-rust", version = "=0.1.0", features = ["database-sqlite"] }
+spatie-medialibrary = { path = "../laravel-medialibrary-rust" }
 ```
 
-The repository includes its framework adapters under `framework/` and fetches the image optimizer from its pinned Git revision. See [requirements](requirements.md) for Rust and native tools.
-
-## Preparing the database
-
-Run `database.migrate(&[&MediaMigration])` during application setup to create the `media` table.
-
-This example uses an in-memory database and disk:
+Register `MediaServiceProvider` in `Application::configure().with_providers(...)`. It adds the real ORM migration, the library singleton, defaults and maintenance commands. Configure the database and named disks through the application's normal configuration:
 
 ```rust
-use spatie_laravel_contracts::database::Database;
-use spatie_laravel_standin::{adapters::{LocalEvents, MemoryDisk}, database::SqliteDatabase, filesystem::SystemClock};
-use spatie_medialibrary::{MediaLibrary, MediaMigration, ModelRef, Storage};
+use laravel::{Application, config::{database::ConnectionConfig, filesystems::LocalDisk}};
+use spatie_medialibrary::MediaServiceProvider;
 
-let mut database = SqliteDatabase::memory()?;
-database.migrate(&[&MediaMigration])?;
-let events = LocalEvents::default();
-let mut disk = MemoryDisk::default();
-let mut storage = Storage::new();
-storage.add("public", &mut disk);
-let mut library = MediaLibrary::new(&mut database, &events, &SystemClock, storage);
-let owner = ModelRef::new("Article", 42);
-let media = library.add_media_from_string(&owner, "hello")
-    .to_media_collection("documents", None)?;
-assert_eq!(library.download(&media, "")?.bytes, b"hello");
+let app = Application::configure()
+    .with_providers(|providers| { providers.add(MediaServiceProvider); })
+    .with_config(|config, _| {
+        config.database.default = "primary".into();
+        config.database.add_connection("primary", ConnectionConfig::new("sqlite://storage/app.sqlite?mode=rwc"));
+        config.filesystems.add_disk("public", LocalDisk::new("storage/media").mount("/media").public());
+    })
+    .create();
 ```
 
-## Publishing the config file
+Run your application's `migrate --force` command before ingestion. The package owns the `media` table only. The application must also install the framework's `jobs` and `failed_jobs` migrations when using its database queue. The tested schema is in the private repository's `tests/support/migrations` directory.
 
-Configuration is optional. Use `Config::default()`, or deserialize your application's `media-library` configuration into `Config` and assign it to `library.config`. Register `MediaServiceProvider` if you use a service container for configuration defaults.
+All I/O methods are async and need the real application context, supplied by HTTP handlers, console commands, jobs or `app.scope(async || { ... }).await`.
 
-The default disk is `public`, the maximum file size is 10 MiB, conversions are queued, and tiny responsive placeholders are enabled. See `Config` in `cargo doc --open` for all fields.
+```rust
+let media = library.add_media_from_string(&your_model, "hello")
+    .to_media_collection("documents", None).await?;
+assert_eq!(library.download(&media, "").await?.bytes, b"hello");
+```
 
-## Adding a media disk
+Resolve `MediaLibrary` through the application's container for shared configuration. Set its `Config` section in `with_config`, or register a configured library with `services.instance(library)` for custom strategies and definitions. Workers must resolve the same strategies as HTTP handlers. Never keep credentials in the package.
 
-By default, the media library will store its files on the `public` disk. If you want a dedicated disk you should register it in `Storage` before constructing the library.
-
-Don't forget to `.gitignore` the directory of your configured disk, so the files won't end up in your git repo.
-
-To store all media on that disk by default, you should set `library.config.disk` to the name of the disk you added.
-
-Set `library.config.conversions_disk = Some("public".into())` to store generated images on a different disk. With `None`, they stay on the original's disk. See [working with multiple filesystems](advanced-usage/working-with-multiple-filesystems.md).
+Defaults are the `public` disk, a 10 MiB input limit, queued conversions on `media`, and tiny responsive placeholders. Separate derivative disks are supported through `Config::conversions_disk`.
 
 ## Setting up a queue
 
-If you are planning on working with image manipulations it's recommended to configure a queue on your server and specify it in the configuration. Conversions are queued by default. Run the [media worker](advanced-usage/maintenance.md#run-the-durable-worker) to process them. Set `library.config.queue_name` to choose a queue name.
+Use the real `queue:work --queue=media` command. The package no longer implements a queue transport or worker. Queued definitions are serialized into framework jobs; immediate definitions run after the current transaction commits. Deferred scheduling is rejected. See [maintenance](advanced-usage/maintenance.md) and [delivery guarantees](storage-and-delivery.md).
 
 <a id="setting-up-optimization-tools"></a>
 
-### Setting up optimization tools
+## Optimization tools
 
-Media library will use these tools to [optimize converted images](converting-images/optimizing-converted-images.md) if they are present on your system: `jpegoptim`, `optipng`, `pngquant`, `svgo`, `gifsicle`, `cwebp` and `avifenc`.
-
-Here's how to install the native optimizers on Ubuntu:
-
-```sh
-sudo apt install jpegoptim optipng pngquant gifsicle webp libavif-bin
-```
-
-Install SVGO separately with `npm install -g svgo` if you use SVG optimization.
-
-## Installing Media Library Pro
-
-Commercial upload components and temporary uploads aren't included. See [application integration](storage-and-delivery.md#application-integration).
+Install native optimizers separately when required, or use `non_optimized()` on a conversion. Advanced filters and animated images require ImageMagick 7, PDFs need Poppler, and video needs FFmpeg. See [requirements](requirements.md).

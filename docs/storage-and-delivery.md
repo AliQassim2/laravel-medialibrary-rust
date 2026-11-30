@@ -5,36 +5,40 @@ weight: 8
 
 ## Resource limits
 
-File, stream, URL, base64 and disk ingestion spool to private temporary files. Local and cloud adapters stream file bytes. Cloud multipart uploads buffer 8 MiB parts with concurrency one; HTTP ZIP delivery uses an eight-chunk queue with chunks no larger than 64 KiB. Metadata, directory listings and ZIP central directories scale with entry count. Byte/string inputs, `download` and custom buffered adapters hold their bytes in memory.
+File, stream, URL and base64 ingestion spool to private temporary files and use native disk streaming writes. Byte/string inputs, disk-to-disk ingestion, copy/move and `download` buffer at most the configured per-file limit. ZIP sources spool to temporary files before archive output; ZIP responses then use bounded producer queues rather than buffering the complete archive. Metadata and ZIP central directories scale with entry count.
 
-Raster transforms require decoded image memory. The default decoder limits axes to 32,768 pixels, total pixels to 64 million and decoder allocation to 256 MiB. Native output reads stop at 256 MiB plus one byte. Native tools receive limits and deadlines, but these are not process-wide memory limits or an OS sandbox. Isolate native tools when processing hostile content.
+Raster transforms still require decoded image memory. Decoder limits are 32,768 pixels per axis, 64 million pixels and 256 MiB allocation. Native output reads stop at 256 MiB plus one byte. These are not OS sandbox or process-wide memory limits.
 
 <a id="paths-urls-and-html"></a>
 
 ## Paths, URLs and HTML
 
-Storage keys reject absolute paths, traversal, backslashes, colons and control characters, including keys returned by custom strategies. File names cannot contain directories. Safe spaces and `#` are preserved and encoded in URLs. Custom path strategies must give different media distinct output keys.
+Keys reject traversal, absolute paths, backslashes, colons and control characters. Filename strategies cannot return directories. Persisted paths continue to work after changing strategies. Originals include a UUID below the generated directory; derivative attempts have unique keys, preventing a rolled-back ID or stale worker from overwriting another file.
 
-The default downloader accepts HTTP(S) without embedded credentials, verifies TLS, times out after 30 seconds and stops at the configured size limit plus one byte. It is not SSRF protection: it does not block private addresses or redirects to them. Implement a custom `Downloader` for authentication and network allowlists.
+URLs and temporary URLs come from the real disk. Enable the real framework's S3 feature and configure its backend for S3; no cloud backend is implemented here. Local/private disks may not support signed URLs. Cloud service behavior has not been qualified by these tests.
 
-Generated HTML escapes values and rejects event handlers, invalid attribute names, inline `style` and overrides of `src`, `srcset`, `alt` and `sizes`. Use `class`, `loading` and `data-*` for customization, or render a trusted template explicitly. ZIP prefixes reject traversal and absolute paths. Response headers reject control characters and encode attachment filenames.
+The HTTP downloader verifies TLS, has a 30-second timeout, accepts only HTTP(S) without credentials, and caps bytes. It does not enforce an SSRF allowlist. Supply an application downloader for untrusted URLs.
+
+HTML output escapes values and rejects event handlers, reserved attributes and inline styles. Placeholder URIs must be base64 raster images. ZIP paths reject traversal.
 
 <a id="transactions-and-retries"></a>
 
 ## Transactions and retries
 
-SQLite immediate transactions serialize collection retention and ordering. Metadata writes reject stale revisions. Conversion commits merge current metadata and reject work if storage identity or media-specific manipulations changed. Replacement database adapters must provide the same isolation.
+Media rows use the framework's real transaction context, including nested savepoints. Metadata updates compare revisions and reject stale values. Concurrent conversion updates reject conflicts rather than silently overwriting another result; the real worker retries them. Apps should retry a failed concurrent operation explicitly.
 
-Media rows, retention decisions, events and serialized jobs share one SQL transaction. Workers cannot consume jobs inside an application transaction. Call `dispatch_outbox` after an outer commit or run the worker. Delivery is at least once: a crash between an external side effect and acknowledgement can replay it. Make consumers idempotent. There is no heartbeat; set leases longer than complete processing, including native programs and uploads.
+The framework holds queue dispatch and ordinary event listeners until commit and discards them on rollback. **This is not an atomic SQL outbox.** A process crash between SQL commit and native queue push can lose pending work. Queue dispatch failure after commit leaves durable media that needs reconciliation or regeneration. This package does not recreate an outbox or claim exactly-once delivery.
 
-SQL and external disks do not share a distributed transaction. A rollback after a file write can leave an unreferenced file. A disk failure during multi-file deletion can leave partial cleanup. Direct deletion preserves the record on cleanup failure; transactional deletion and retention keep a durable cleanup job. Removal uses exact persisted keys, never recursive removal of a shared directory. Empty directories can remain.
+File deletion is a native retryable job; deleting a media row does not immediately remove its files. Run `queue:work --queue=media`. Owner delete hooks must run inside the owner's transaction. No native soft deletes are available.
 
-Reconcile only explicit package-owned prefixes with writers stopped. Never infer ownership of a shared disk root. Conversion or event failure after ingestion does not roll back the original. Retry by existing media ID rather than repeating ingestion.
+SQL and disks are not atomic. Rollbacks or interrupted transforms can leave unreferenced files; regeneration can leave superseded derivative keys. Rename preserves the old original until commit. Cleanup deletes exact keys, not shared directories. Stop writers and workers, back up storage, and sweep only an explicitly package-owned prefix. Never infer ownership of a shared root.
+
+Immediate conversions run after commit. An error then does not mean the original was rolled back. Reload the existing ID before retrying. Deferred scheduling is unsupported and returns an error instead of running synchronously under a misleading name.
 
 <a id="application-integration"></a>
 
 ## Application integration
 
-Owner references accept integer and string/UUID keys. The supplied repository uses integer internal row IDs and JSON extension fields. Migrating an existing media table requires an explicit schema and data migration.
+Register `MediaServiceProvider` and use the native `Config`, disks, ORM, events and worker. Authentication, routing, tenant selection, process supervision and mail transport belong to the app. Framework mail attachments can refer to storage, but native SMTP delivery is absent. Blade and translation services are not available; this package does not emulate them.
 
-Register `MediaObserver` once for automatic hard-delete cleanup. Register current model snapshots in ingestion and maintenance processes. Queued jobs contain their conversion definitions. Credentials, routing, authentication, TLS termination and process supervision belong to the application. Commercial upload components and temporary uploads are not included.
+The stand-in's database and queue schemas are incompatible. There is no automatic production-data importer. Back up and migrate existing rows/files explicitly before switching.

@@ -3,7 +3,7 @@ title: Requirements
 weight: 5
 ---
 
-Media Library requires **Rust 1.89+**. The crate uses edition 2024. Building the SQLite/cloud runtime also requires a C compiler and CMake.
+Media Library requires **Rust 1.99+** and the real `laravel-rust = 0.1.0`. The crate uses edition 2024. Building SQLite also requires a C compiler.
 
 Install ImageMagick 7's `magick` for advanced filters, animated images, TIFF/WebP/AVIF inputs and SVG generation. Basic JPEG/PNG transforms run in process. Optional generators use `pdftoppm` for PDFs and `ffmpeg` for video frames. Optimization uses the native tools documented in the sibling image-optimizer crate. Programs must be installed separately and sandboxed for untrusted input.
 
@@ -11,4 +11,4 @@ Supported raster inputs and outputs are JPEG, PNG, GIF, WebP, BMP, TIFF and AVIF
 
 ## Older versions
 
-There is no release for Rust versions below 1.89. Use a supported toolchain to build the package.
+There is no release for Rust versions below 1.99. Use a supported toolchain to build the package.

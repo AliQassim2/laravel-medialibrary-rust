@@ -1,127 +1,144 @@
+#![allow(dead_code)]
+
 use image::{ImageFormat, Rgb, RgbImage};
-use serde::{Deserialize, Serialize};
-use spatie_laravel_contracts::{
-    Disk,
-    database::{Database, Model, Models, Table},
-    http::Upload,
+use laravel::{
+    Application,
+    config::{database::ConnectionConfig, filesystems::LocalDisk},
+    container::Inject,
+    event::Event,
+    model::{Hooks, model},
+    testing::MakesConsoleRequests,
 };
-use spatie_laravel_standin::{adapters::LocalEvents, database::SqliteDatabase};
-use spatie_medialibrary::{Downloader, MediaMigration, Result};
-use std::{io::Cursor, path::Path};
+use spatie_medialibrary::{
+    Collection, Conversion, HasMedia, Media, MediaEvent, MediaLibrary, MediaServiceProvider,
+};
+use std::{
+    io::Cursor,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
-#[derive(Serialize, Deserialize)]
-pub struct YourModel {
-    id: Option<i64>,
+#[model(table = "articles", hooks)]
+pub struct Article {
+    pub id: i64,
+    pub title: String,
 }
 
-impl Model for YourModel {
-    const TABLE: &'static str = "your_models";
-
-    fn id(&self) -> Option<i64> {
-        self.id
+impl HasMedia for Article {
+    fn media_collections(&self) -> Vec<Collection> {
+        vec![Collection::new("photos").accepts_mime_types(["image/png"])]
     }
-
-    fn set_id(&mut self, id: i64) {
-        self.id = Some(id);
+    fn media_conversions(&self, media: Option<&Media>) -> Vec<Conversion> {
+        let width = media
+            .and_then(|media| media.get_custom_property("width"))
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(30) as u32;
+        vec![
+            Conversion::new("thumb")
+                .width(width)
+                .non_queued()
+                .non_optimized(),
+        ]
     }
 }
 
-pub fn database(path: &Path) -> Result<SqliteDatabase> {
-    let mut database = SqliteDatabase::open(path)?;
-    database.migrate(&[&MediaMigration])?;
-    database.create_table(&Table {
-        name: "your_models".into(),
-        columns: vec![],
-        unique: vec![],
-    })?;
-    let events = LocalEvents::default();
-    let mut models = Models::<YourModel>::new(&mut database, &events);
-    models.save(&mut YourModel { id: None })?;
-    models.save(&mut YourModel { id: None })?;
-    Ok(database)
+impl Hooks for Article {
+    async fn deleting(&self) -> laravel::Result<()> {
+        laravel::resolve::<MediaLibrary>()
+            .await?
+            .delete_owner(&self.media_owner()?, false)
+            .await?;
+        Ok(())
+    }
 }
 
-pub fn image() -> Result<Vec<u8>> {
+pub type Events = Arc<Mutex<Vec<(String, i64)>>>;
+
+pub fn application(root: &Path) -> Application {
+    application_with(root, MediaLibrary::new(), Events::default())
+}
+
+pub fn application_with(root: &Path, library: MediaLibrary, events: Events) -> Application {
+    let root = root.to_owned();
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|providers| {
+            providers.add(MediaServiceProvider);
+        })
+        .with_config(move |config, _| {
+            let path = root.join("database.sqlite");
+            let mut connection =
+                ConnectionConfig::new(format!("sqlite://{}?mode=rwc", path.display()));
+            connection.max_connections = 1;
+            config.database.default = "primary".into();
+            config.database.add_connection("primary", connection);
+            config.filesystems.add_disk(
+                "public",
+                LocalDisk::new(root.join("originals"))
+                    .mount("/media")
+                    .public(),
+            );
+            config.filesystems.add_disk(
+                "conversions",
+                LocalDisk::new(root.join("derivatives"))
+                    .mount("/derivatives")
+                    .public(),
+            );
+            config.queue.default = "database".into();
+        })
+        .with_services(move |services| {
+            services.instance(library);
+            services.instance(events);
+            services
+                .migrations()
+                .add(laravel::db::migrations!("tests/support/migrations"));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/download", |library: Inject<MediaLibrary>| async move {
+                    let media = library.find(1).await?;
+                    Ok::<_, laravel::Error>(library.response(&media, "", false)?)
+                });
+                route.get("/archive", |library: Inject<MediaLibrary>| async move {
+                    let media = library.find(1).await?;
+                    Ok::<_, laravel::Error>(
+                        library
+                            .zip_response(
+                                &[media],
+                                "files.zip",
+                                zip::write::SimpleFileOptions::default(),
+                            )
+                            .await?,
+                    )
+                });
+            });
+        })
+        .with_events(|events, _| {
+            events.listen(
+                |event: Event<MediaEvent>, seen: Inject<Events>| async move {
+                    seen.lock()
+                        .unwrap()
+                        .push((event.name.clone(), event.media.id));
+                },
+            );
+        })
+        .create()
+}
+
+pub async fn migrate(app: &Application) {
+    app.command("migrate --force").await.assert_successful();
+}
+
+pub async fn work(app: &Application) {
+    app.command("queue:work --stop-when-empty --queue=media --sleep=0")
+        .await
+        .assert_successful();
+}
+
+pub fn image() -> Vec<u8> {
     let mut bytes = Cursor::new(Vec::new());
-    RgbImage::from_fn(96, 64, |x, y| Rgb([x as u8, y as u8, 180]))
-        .write_to(&mut bytes, ImageFormat::Jpeg)?;
-    Ok(bytes.into_inner())
-}
-
-pub fn files(directory: &Path) -> Result<()> {
-    for name in ["image.jpg", "photo.jpg", "another.jpg"] {
-        std::fs::write(directory.join(name), image()?)?;
-    }
-    for name in ["report.pdf", "small.pdf", "big.pdf"] {
-        std::fs::write(directory.join(name), include_bytes!("../fixtures/test.pdf"))?;
-    }
-    std::fs::write(directory.join("spreadsheet.csv"), b"name,total\nAda,42\n")?;
-    Ok(())
-}
-
-pub struct ExampleDownloader;
-
-impl Downloader for ExampleDownloader {
-    fn download(&self, _url: &str, _maximum: u64) -> Result<(String, Vec<u8>)> {
-        Ok(("mountain.jpg".into(), image()?))
-    }
-}
-
-pub fn upload() -> Result<Upload> {
-    Ok(Upload {
-        file_name: "image.jpg".into(),
-        content_type: Some("image/jpeg".into()),
-        reader: Box::new(Cursor::new(image()?)),
-    })
-}
-
-pub fn response(
-    mut response: spatie_laravel_contracts::http::Response,
-    archive: bool,
-) -> Result<()> {
-    let mut bytes = Vec::new();
-    assert_eq!(response.status, 200);
-    assert!(response.write_body(&mut bytes)? > 0);
-    if archive {
-        let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
-        assert_eq!(zip.len(), 2);
-        for index in 0..zip.len() {
-            let mut file = zip.by_index(index)?;
-            let mut contents = String::new();
-            std::io::Read::read_to_string(&mut file, &mut contents)?;
-            assert_eq!(contents, "document");
-        }
-    } else {
-        assert!(image::load_from_memory(&bytes).is_ok());
-    }
-    Ok(())
-}
-
-#[derive(Default)]
-pub struct ExampleDisk(spatie_laravel_standin::adapters::MemoryDisk);
-
-impl Disk for ExampleDisk {
-    fn get(&self, path: &str) -> spatie_laravel_contracts::Result<Vec<u8>> {
-        self.0.get(path)
-    }
-
-    fn put(&mut self, path: &str, contents: &[u8]) -> spatie_laravel_contracts::Result<()> {
-        self.0.put(path, contents)
-    }
-
-    fn delete(&mut self, path: &str) -> spatie_laravel_contracts::Result<()> {
-        self.0.delete(path)
-    }
-
-    fn url(&self, path: &str) -> spatie_laravel_contracts::Result<String> {
-        Ok(format!("https://example.com/media/{path}"))
-    }
-
-    fn temporary_url(
-        &self,
-        path: &str,
-        expires_at: u64,
-    ) -> spatie_laravel_contracts::Result<String> {
-        Ok(format!("{}?expires={expires_at}", self.url(path)?))
-    }
+    RgbImage::from_fn(96, 32, |x, y| Rgb([x as u8, y as u8, 180]))
+        .write_to(&mut bytes, ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
 }

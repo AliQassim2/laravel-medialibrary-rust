@@ -3,34 +3,18 @@ title: Downloading multiple files
 weight: 2
 ---
 
-You might want to let users be able to download multiple files at once. Traditionally you'd have to create a zip archive that contains the requested files.
-
-The media library is able to zip stream multiple files on the fly. So you don't need to create a zip archive on your server.
-
-The `zip_response` method allows you to respond with a stream. Files will be zipped on the fly and you can even include files from multiple filesystems.
-
-Here's an example on how it can be used:
+`zip_response` returns a real native `Streamed` response. Sources spool from real disks before output; the archive itself is produced through bounded channels. Allow temporary disk capacity for all selected source files.
 
 ```rust
-use zip::write::SimpleFileOptions;
-
-let downloads = library.get_media(&your_model, "downloads")?;
-let response = library.zip_response(&downloads, "my-files.zip", SimpleFileOptions::default())?;
+let downloads = library.get_media(&your_model, "images").await?;
+let response = library.zip_response(&downloads, "my-files.zip", zip::write::SimpleFileOptions::default()).await?;
 ```
-
-Pass custom [`SimpleFileOptions`](https://docs.rs/zip/latest/zip/write/type.SimpleFileOptions.html) to choose compression and other ZIP options:
 
 ```rust
-use zip::{CompressionMethod, write::SimpleFileOptions};
-
-let options = SimpleFileOptions::default()
-    .compression_method(CompressionMethod::Deflated);
+let mut bytes = Vec::new();
+library.download_zip(&[media.clone(), media.clone()], &mut bytes).await?;
+let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+assert_eq!(archive.len(), 2);
 ```
 
-Use `download_zip(&items, writer)` to write an archive directly to any `Write` destination. For custom options, use `download_zip_with_options`.
-
-To put files in folders inside the archive, set the [ZIP folder custom property](../advanced-usage/using-custom-properties.md#zip-file-folders).
-
-## Are you a visual learner?
-
-Watch [Downloading files](https://www.youtube.com/watch?v=cVcN03MWTb4).
+`download_zip_with_options` accepts custom ZIP options. Entry names are unique, even for duplicate source names. The `zip_filename_prefix` [custom property](../advanced-usage/using-custom-properties.md#zip-file-folders) chooses a folder inside the archive. Unsafe prefixes fail rather than being sanitized.

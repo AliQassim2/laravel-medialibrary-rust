@@ -6,7 +6,7 @@ weight: 3
 Whenever you use a `media` instance as output with `img`, the media library will generate an `img` tag with the necessary `src`, `srcset` and `alt` attributes. You can customize the rendered output by passing extra attributes:
 
 ```rust
-let html = library.img(&media, "thumb", &[("loading", "lazy"), ("class", "thumbnail")])?;
+let html = library.img(&media, "thumb", &[("loading", "lazy"), ("class", "thumbnail")]).await?;
 ```
 
 The media name supplies the alt text. Images with a placeholder also have a `data-media-progressive` wrapper and an aria-hidden placeholder image.

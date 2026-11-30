@@ -1,9 +1,9 @@
-# Associate files with Eloquent models
+# Associate files with application models
 
 [![Tests](https://img.shields.io/github/actions/workflow/status/spatie/laravel-medialibrary-rust/ci.yml?branch=main&style=flat-square)](https://github.com/spatie/laravel-medialibrary-rust/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE.md)
 
-Associate files with application models. Store originals on named disks, generate image conversions, and retrieve ordered media through an explicit repository.
+Private integration with the real `laravel-rust = 0.1.0`. Store originals on native named disks, persist media through the real ORM, and generate images through native queued jobs. Do not publish this repository, crate or integration documentation.
 
 ## Support us
 
@@ -15,7 +15,7 @@ We highly appreciate you sending us a postcard from your hometown, mentioning wh
 
 ## Installation
 
-Requires Rust 1.89 or newer. This package is not published to crates.io. Use a local path dependency:
+Requires Rust 1.99 or newer. This package is not published to crates.io. Use a local path dependency:
 
 ```toml
 [dependencies]
@@ -39,15 +39,17 @@ assert_eq!(owner.id, 42.into());
 
 Start with [installation](docs/installation-setup.md), [associating files](docs/basic-usage/associating-files.md), and [defining conversions](docs/converting-images/defining-conversions.md).
 
-Rust 2024, MSRV 1.89, MIT. No PHP runtime is required. Native optimization tools are optional. PDF/SVG/video generators require external programs or a custom image processor.
+Register `MediaServiceProvider` in your real application, configure its database and disks, and run native migrations. File operations are async within the application context. Run `queue:work --queue=media` for conversions and file cleanup. See [framework integration](FRAMEWORK-ADDITIONS.md) for native APIs and gaps.
+
+Rust 2024, MSRV 1.99, MIT. Native optimization tools are optional. PDF/SVG/video generators require external programs or a custom image processor.
 
 ## Testing
 
-Run `./.agents/setup`, then `./scripts/check` for rustfmt, strict Clippy, tests, executable Markdown and warning-free API docs. Run `cargo test --locked --test image_operations --test native_generators -- --ignored` after installing the native programs. Check the bundled runtime with `./framework/scripts/check`.
+Run `./.agents/setup`, then `./scripts/check` for rustfmt, strict Clippy, tests, executable Markdown and warning-free API docs. Integration tests boot real applications, migrate file-backed SQLite, write real storage files, execute the native worker and reopen persisted records. Run `cargo test --locked --test image_operations --test native_generators -- --ignored` after installing the native programs.
 
 For dependency advisories, install `cargo-audit` with `cargo install cargo-audit --locked` and run `cargo audit --file Cargo.lock`.
 
-The optional `runtime` feature builds the [maintenance and worker executable](docs/advanced-usage/maintenance.md). See [runtime contracts](FRAMEWORK-ADDITIONS.md) for HTTP, cloud disks, model hooks and queue adapters, and [parity](PARITY.md) for integration and safety differences.
+The optional `runtime` feature builds a minimal [native application executable](docs/advanced-usage/maintenance.md). The bundled framework has been removed. See [compatibility](COMPATIBILITY.md) for limitations, including the native queue's commit-to-dispatch crash window, missing soft deletes and unsupported deferred scheduling.
 
 See [all quality checks](docs/testing.md).
 

@@ -1,14 +1,8 @@
 ---
-title: Overriding default filesystem behavior
+title: Filesystem behavior
 weight: 10
 ---
 
-The `Storage` type contains the behavior for actions like adding files and deleting files. It applies these actions to the disks (local, S3, etc.) that you configured.
+All file operations use `laravel::storage::disk(name)` directly. Configure native disks in `config.filesystems`; there is no package `Storage` registry or replacement `Disk` trait. Local and S3 behavior belongs to the framework, not this package.
 
-To change that behavior, implement the framework `Disk` trait and register your adapter with `storage.add("media", &mut disk)` before constructing the library.
-
-Implement `read`, `write`, `write_with_headers` and `files` for streaming uploads and maintenance. The default `get` and `put` compatibility methods buffer file contents; use the streaming methods for large files.
-
-For directory or filename changes, use a [path generator](using-a-custom-directory-structure.md) or [file namer](naming-files.md) instead.
-
-Generally speaking you do not want to mess with this behavior, so only override it if you know what you're doing.
+Use a [path generator](using-a-custom-directory-structure.md), [file namer](naming-files.md) or [removal strategy](using-a-custom-file-removal-strategy.md) for package-specific policies. Per-object arbitrary storage headers are not exposed by framework 0.1.0's disk writes, so the old `add_custom_headers` API has been removed rather than silently dropping headers.

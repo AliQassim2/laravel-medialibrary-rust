@@ -71,10 +71,10 @@ When adding an image to the media library simply use the `with_responsive_images
 ```rust
 library.add_media(&your_model, &path_to_file)?
     .with_responsive_images()
-    .to_media_collection("default", None)?;
+    .to_media_collection("default", None).await?;
 ```
 
-Original variants are queued by default. Run the [worker](../advanced-usage/maintenance.md#run-the-durable-worker), then retrieve the media again. Set `library.config.responsive_images_scheduling` to `Scheduling::Immediate` or `Scheduling::Deferred` to change this. Conversion variants follow their conversion's scheduling.
+Original variants are queued by default. Run the [native worker](../advanced-usage/maintenance.md#run-the-durable-worker), then retrieve the media again. Set `library.config.responsive_images_scheduling` to `Scheduling::Immediate` to execute after commit. Deferred scheduling is unsupported and returns an error. Conversion variants follow their conversion's scheduling.
 
 Behind the scenes, the media library will generate multiple size variations of your image. To learn which variations are generated and how to customize head over [here](using-your-own-width-calculator.md).
 
@@ -83,7 +83,7 @@ Behind the scenes, the media library will generate multiple size variations of y
 To display a responsive image simply render a `Media` object with `img` in your view.
 
 ```rust
-let html = library.img(&media, "", &[("class", "photo")])?;
+let html = library.img(&media, "", &[("class", "photo")]).await?;
 ```
 
 To build your own markup, use `library.srcset(media, "")` for the original's variants.
@@ -101,4 +101,4 @@ let greyscale = Conversion::new("my-conversion")
     .greyscale().quality(80).with_responsive_images();
 ```
 
-Pass `"my-conversion"` to `img` or `srcset` to display those variants. The conversion's quality also applies to its responsive images.
+Pass `"my-conversion"` to async `img` or `srcset` to display those variants. Responsive files use the package's JPEG defaults.

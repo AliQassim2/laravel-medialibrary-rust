@@ -2,7 +2,7 @@
 name = "spatie-medialibrary"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.99"
 license = "MIT"
 description = "Associate files and image conversions with application models"
 authors = ["Spatie <info@spatie.be>"]
@@ -14,7 +14,7 @@ categories = ["multimedia::images"]
 publish = false
 
 [features]
-runtime = ["dep:spatie-laravel-standin", "dep:ctrlc"]
+runtime = []
 
 [[bin]]
 name = "medialibrary"
@@ -22,9 +22,10 @@ path = "src/main.rs"
 required-features = ["runtime"]
 
 [dependencies]
-spatie-laravel-contracts = { path = "framework/crates/contracts" }
-spatie-laravel-standin = { path = "framework/crates/standin", optional = true }
-ctrlc = { version = "3", optional = true }
+laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-sqlite"] }
+tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread"] }
+tokio-util = { version = "0.7", features = ["io"] }
+futures-util = "0.3"
 clap = { version = "4", features = ["derive"] }
 spatie-image-optimizer = { git = "https://github.com/spatie/image-optimizer-rust", rev = "50a3f3db6817a1abed311f1c444c43ad38a55179" }
 serde = { version = "1", features = ["derive"] }
@@ -38,9 +39,6 @@ tempfile = "3"
 url = "2.5.9"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 zip = { version = "9.8", default-features = false, features = ["deflate"] }
-
-[dev-dependencies]
-spatie-laravel-standin = { path = "framework/crates/standin" }
 
 [lints.rust]
 unsafe_code = "forbid"

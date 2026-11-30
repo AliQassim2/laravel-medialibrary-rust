@@ -1,7 +1,70 @@
-use crate::{Error, ModelRef, Result};
+use crate::{Error, Result};
+use laravel::model::{Model, model};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+
+/// A polymorphic media owner. Construct from a persisted framework model with `from_model`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelRef {
+    pub kind: String,
+    pub id: ModelKey,
+}
+
+impl ModelRef {
+    pub fn new(kind: impl Into<String>, id: impl Into<ModelKey>) -> Self {
+        Self {
+            kind: kind.into(),
+            id: id.into(),
+        }
+    }
+
+    pub fn from_model<M: Model>(model: &M) -> Result<Self> {
+        let key = serde_json::to_value(M::META.key.get(model))?;
+        Ok(Self::new(
+            M::META.morph,
+            serde_json::from_value::<ModelKey>(key)?,
+        ))
+    }
+
+    pub(crate) fn stored_key(&self) -> Result<String> {
+        Ok(serde_json::to_string(&self.id)?)
+    }
+}
+
+/// Keep integer and string keys distinct in polymorphic associations.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ModelKey {
+    Integer(i64),
+    String(String),
+}
+impl From<i64> for ModelKey {
+    fn from(id: i64) -> Self {
+        Self::Integer(id)
+    }
+}
+impl From<String> for ModelKey {
+    fn from(id: String) -> Self {
+        Self::String(id)
+    }
+}
+impl From<&str> for ModelKey {
+    fn from(id: &str) -> Self {
+        Self::String(id.into())
+    }
+}
+
+/// The framework ORM model behind the media repository.
+#[model(table = "media")]
+pub struct MediaRecord {
+    pub id: i64,
+    pub owner_kind: String,
+    pub owner_id: String,
+    pub collection_name: String,
+    pub revision: i64,
+    pub data: Media,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ResponsiveImage {
@@ -10,7 +73,7 @@ pub struct ResponsiveImage {
     pub height: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, laravel::db::Json)]
 pub struct Media {
     pub id: i64,
     #[serde(default)]
@@ -26,8 +89,6 @@ pub struct Media {
     pub size: u64,
     pub order_column: i64,
     pub custom_properties: Value,
-    #[serde(default)]
-    pub custom_headers: BTreeMap<String, String>,
     pub manipulations: BTreeMap<String, Vec<crate::Manipulation>>,
     /// Stored paths are persisted, so changing a path strategy cannot orphan old files.
     pub original_path: String,

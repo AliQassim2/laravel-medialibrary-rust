@@ -23,11 +23,11 @@ See [defining conversions](../converting-images/defining-conversions.md) for exa
 
 ### non_queued
 
-`conversion.non_queued()` runs it immediately. Use `conversion.deferred()` for work after the response.
+`conversion.non_queued()` runs it after transaction commit. Deferred definitions are unsupported and return an error; use queued work for background processing.
 
 ### Image loading attributes
 
-The loading attribute is a standardised attribute that controls lazy loading behaviour of the browser. Pass its value when rendering: `library.img(&media, "thumb", &[("loading", "lazy")])?`. Use `eager` for eager loading, or omit the attribute to leave the choice to the browser.
+The loading attribute controls lazy loading in the browser. Pass it when rendering: `library.img(&media, "thumb", &[("loading", "lazy")]).await?`. Use `eager` for eager loading, or omit the attribute to leave the choice to the browser.
 
 You can learn more on native lazy loading [in this post on css-tricks](https://css-tricks.com/native-lazy-loading/).
 

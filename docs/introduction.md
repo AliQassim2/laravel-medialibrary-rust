@@ -3,39 +3,16 @@ title: Introduction
 weight: 1
 ---
 
-This package can associate all sorts of files with application models. It provides a simple, fluent API to work with.
-
-Here are some quick code examples:
+Associate files with persisted framework models. After [application setup](installation-setup.md), derive the owner with `HasMedia::media_owner` and add a file:
 
 ```rust
-let your_model = your_models.find(1)?.unwrap().reference()?;
-library.add_media(&your_model, &path_to_file)?.to_media_collection("images", None)?;
+let owner = article.media_owner()?;
+let media = library.add_media(&owner, &path_to_file)?
+    .preserving_original()
+    .to_media_collection("images", None).await?;
+let url = library.get_url(&media, "").await?;
 ```
 
-`your_models` is your model repository. `reference()` identifies the model that owns the media. See [preparing your model](basic-usage/preparing-your-model.md) and [installation](installation-setup.md) for the model and library setup.
+Configure collections and conversions on real [ORM models](basic-usage/preparing-your-model.md) or register definitions directly. Conversions use the real native queue worker by default. Files use the real application's named disks; the package has no separate framework runtime.
 
-It can also directly handle your uploads:
-
-```rust
-library.add_media_from_upload(&your_model, upload)?.to_media_collection("images", None)?;
-```
-
-Pass the upload extracted by your HTTP layer. Want to store some large files on another filesystem? No problem:
-
-```rust
-library.add_media(&your_model, &small_file)?.to_media_collection("downloads", Some("local"))?;
-library.add_media(&your_model, &big_file)?.to_media_collection("downloads", Some("s3"))?;
-```
-
-The storage of the files is handled by registered filesystem adapters, so you can plug in any compatible filesystem.
-
-The package can also generate derived images such as thumbnails for images, videos and PDFs. Once you've [set up your model](basic-usage/preparing-your-model.md), they're easily accessible:
-
-```rust
-let media = library.get_first_media(&your_model, "images")?.unwrap();
-let url = library.get_url(&media, "thumb")?;
-```
-
-## We have badges!
-
-The package is MIT licensed. See [requirements](requirements.md) and [storage and delivery guarantees](storage-and-delivery.md).
+See [requirements](requirements.md) and [delivery guarantees](storage-and-delivery.md) before deploying.

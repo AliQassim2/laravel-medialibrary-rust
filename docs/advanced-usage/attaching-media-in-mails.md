@@ -3,26 +3,11 @@ title: Attaching media in mails
 weight: 9
 ---
 
-Use `attachment` to attach a media file to a mail:
+`attachment` returns the real `laravel::mail::Attachment` backed by a named disk, for use in your application's native mailable:
 
 ```rust
-let invoice = library.get_first_media(&your_model, "invoice")?.unwrap();
-let mut attachment = library.attachment(&invoice, "")?;
-attachment.write_mime(&mut message)?;
+let attachment = library.attachment(&media, "")?;
+let thumbnail = library.attachment(&media, "thumb")?;
 ```
 
-`write_mime` writes the attachment's headers and base64 body. Your mail library supplies the message envelope and sends the mail. Use `write_base64` when it already handles the MIME headers.
-
-## Using conversions as attachments
-
-You can pass the name of a conversion to `attachment` to get an attachable conversion back.
-
-```rust
-let media_item = library.get_first_media(&your_model, "images")?.unwrap();
-let mut thumbnail_attachment = library.attachment(&media_item, "thumbnail")?;
-thumbnail_attachment.write_mime(&mut message)?;
-```
-
-## Customizing the attachment
-
-The attachment uses the file's name and MIME type. Change the returned attachment's `file_name` or `content_type` before passing it to your mail library.
+The framework reads storage when sending. No stand-in MIME writer remains. Framework 0.1.0 does not have SMTP delivery; choose a real supported transport in the application. This package does not implement or simulate mail delivery.

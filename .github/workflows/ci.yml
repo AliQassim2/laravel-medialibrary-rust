@@ -17,17 +17,15 @@ env:
 
 jobs:
   test:
-    name: Stable / ${{ matrix.os }} / ${{ matrix.directory }}
+    name: Stable / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        directory: [., framework]
     defaults:
       run:
-        working-directory: ${{ matrix.directory }}
         shell: bash
     steps:
       - uses: actions/checkout@v7
@@ -35,44 +33,33 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ${{ matrix.directory }}
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - run: cargo test --locked --workspace --all-targets --all-features
-      - run: cargo test --locked --workspace --doc --all-features
-      - run: cargo doc --locked --workspace --no-deps --all-features
-      - name: Check documentation links and example coverage
-        if: matrix.directory == '.' && runner.os == 'Linux'
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --all-targets --all-features
+      - run: cargo test --locked --doc --all-features
+      - run: cargo doc --locked --no-deps --all-features
+      - name: Check documentation
+        if: runner.os == 'Linux'
         run: python3 scripts/check-docs.py
       - name: Install native image tools
-        if: matrix.directory == '.' && runner.os == 'macOS'
+        if: runner.os == 'macOS'
         run: brew install imagemagick poppler ffmpeg
       - name: Test native conversions and animation
-        if: matrix.directory == '.' && runner.os == 'macOS'
+        if: runner.os == 'macOS'
         run: cargo test --locked --all-features --test image_operations --test native_generators -- --ignored
 
   msrv:
-    name: MSRV / 1.89.0 / ${{ matrix.directory }}
+    name: MSRV / 1.99.0
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        directory: [., framework]
-    defaults:
-      run:
-        working-directory: ${{ matrix.directory }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.89.0
+          toolchain: 1.99.0
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ${{ matrix.directory }}
-      - run: cargo +1.89.0 test --locked --workspace --all-targets --all-features
-      - run: cargo +1.89.0 test --locked --workspace --doc --all-features
+      - run: cargo +1.99.0 test --locked --all-targets --all-features
+      - run: cargo +1.99.0 test --locked --doc --all-features
 
   audit:
     name: Security audit
@@ -84,4 +71,3 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo install cargo-audit --locked
       - run: cargo audit
-      - run: cargo audit --file framework/Cargo.lock

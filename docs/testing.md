@@ -3,43 +3,16 @@ title: Testing
 weight: 99
 ---
 
-Run these checks from the package directory:
+Run `./scripts/check` for formatting, strict Clippy, all-target/all-feature tests, executable guide examples, doctests and warning-free API docs. Rust 1.99+ is required.
 
-```sh
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-targets --all-features
-cargo test --locked --workspace --doc --all-features
-cargo doc --locked --workspace --no-deps --all-features
-```
+Integration tests create real applications with `MediaServiceProvider`, a file-backed SQLite connection, real migrations, local disks and the database queue. They execute native `migrate`, `queue:work` and maintenance commands. No storage, ORM, queue or event fake is installed.
 
-Set `RUSTDOCFLAGS` to `-D warnings` when running the documentation commands. In POSIX shells, prefix each command with `RUSTDOCFLAGS='-D warnings'`. In PowerShell, first run `$env:RUSTDOCFLAGS = '-D warnings'`.
+Coverage includes real owners and delete hooks, restart persistence, conversion output, cleanup, transaction rollback, events, revision conflicts, rename rollback, collections, ordering, ZIP contents, responsive variants and scoped cleanup. Markdown examples also run in the real framework.
 
-Run `./scripts/check` for the package-specific checks, including executable documentation examples. CI also runs the same Cargo checks from the bundled `framework/` workspace.
-
-After installing ImageMagick, Poppler and FFmpeg, run the native conversion and animation tests:
+Native conversion tests require ImageMagick 7, Poppler and FFmpeg:
 
 ```sh
 cargo test --locked --all-features --test image_operations --test native_generators -- --ignored
 ```
 
-CI installs these programs and runs the native tests on macOS.
-
-Check the minimum supported Rust version:
-
-```sh
-rustup toolchain install 1.89.0 --profile minimal
-cargo +1.89.0 test --locked --workspace --all-targets --all-features
-cargo +1.89.0 test --locked --workspace --doc --all-features
-```
-
-Check security advisories:
-
-```sh
-cargo install cargo-audit --locked
-cargo audit
-```
-
-Also run these MSRV and audit checks from the `framework/` directory. An audit requires access to the RustSec advisory database.
-
-CI runs stable checks on Linux, macOS and Windows, and separate MSRV and audit jobs on Linux. This package and its bundled framework are unpublished; no packaging or release step runs.
+CI runs stable on Linux/macOS/Windows, minimum Rust 1.99 on Linux, native conversion checks on macOS, and a RustSec audit. It does not publish crates or documentation. Live cloud storage and non-SQLite database behavior need separate qualification.

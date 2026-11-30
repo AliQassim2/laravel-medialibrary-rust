@@ -19,9 +19,9 @@ struct CreditedMedia {
     credit: String,
 }
 
-let mut media_item = library.find_as::<CreditedMedia>(id)?;
+let mut media_item = library.find_as::<CreditedMedia>(id).await?;
 media_item.credit = "Jane Doe".into();
-library.save_as(&mut media_item)?;
+library.save_as(&mut media_item).await?;
 ```
 
 Load it with `library.find_as::<CreditedMedia>(id)`. Change its fields and call `library.save_as(&mut media)` to save it. Custom fields are preserved when conversions or maintenance update the media record.

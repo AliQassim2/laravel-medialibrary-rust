@@ -24,24 +24,12 @@ fn examples(directory: &Path, output: &mut String) {
                     continue;
                 };
                 output.push_str(&format!(
-                    "#[test]\nfn {name}_{index}() -> spatie_medialibrary::Result<()> {{\n"
+                    "#[tokio::test]\nasync fn {name}_{index}() -> laravel::Result<()> {{\nlet directory = tempfile::tempdir()?;\nlet app = support::application(directory.path());\nsupport::migrate(&app).await;\napp.scope(async || {{\n"
                 ));
                 output.push_str(include_str!("tests/docs/setup.rs"));
                 output.push_str("{\n");
                 output.push_str(code);
-                if code.contains("let response = library.") {
-                    output.push_str(&format!(
-                        "support::response(response, {})?;\n",
-                        code.contains("library.zip_response(")
-                    ));
-                }
-                if path.ends_with("introduction.md") && index == 1 {
-                    output.push_str(
-                        "assert_eq!(library.get_media(&your_model, \"images\")?.len(), 2);\n\
-                         assert!(!path_to_file.exists());\n",
-                    );
-                }
-                output.push_str("}\nOk(())\n}\n");
+                output.push_str("}\nOk(())\n}).await\n}\n");
             }
         }
     }

@@ -3,50 +3,40 @@ title: Preparing your model
 weight: 1
 ---
 
-To associate media with a model, the model must implement the `HasMedia` trait:
+`HasMedia` extends the real `laravel::model::Model`. Declare an ORM model and create its table through an application migration:
 
 ```rust
-use serde::{Deserialize, Serialize};
-use spatie_laravel_contracts::database::{Model, ModelObserver};
-use spatie_medialibrary::{HasMedia, MediaObserver, ModelRef};
+use laravel::model::model;
+use spatie_medialibrary::{Collection, Conversion, HasMedia, Media};
 
-#[derive(Serialize, Deserialize)]
-struct YourModel { id: Option<i64> }
+#[model(table = "photos")]
+struct Photo { pub id: i64, pub title: String }
 
-impl Model for YourModel {
-    const TABLE: &'static str = "your_models";
-    fn id(&self) -> Option<i64> { self.id }
-    fn set_id(&mut self, id: i64) { self.id = Some(id); }
-    fn observers() -> Vec<Box<dyn ModelObserver>> {
-        vec![Box::new(MediaObserver::default())]
+impl HasMedia for Photo {
+    fn media_collections(&self) -> Vec<Collection> {
+        vec![Collection::new("images").accepts_mime_types(["image/png", "image/jpeg"])]
     }
-}
-
-impl HasMedia for YourModel {
-    fn media_owner(&self) -> ModelRef {
-        self.reference().expect("persist the model before adding media")
-    }
-}
-```
-
-Your model repository is `Models::<YourModel>::new(&mut database, &events)`. Its `find` method loads a persisted model. `reference()` returns the owner passed to the media library. Create your model's table in a migration before saving models.
-
-The media library can generate thumbnails and other derived images for you. To do this, add `media_conversions` to your model:
-
-```rust
-use spatie_medialibrary::{Conversion, Fit, HasMedia, Media, ModelRef};
-
-struct YourModel { id: i64 }
-
-impl HasMedia for YourModel {
-    fn media_owner(&self) -> ModelRef { ModelRef::new("your_models", self.id) }
-
     fn media_conversions(&self, _media: Option<&Media>) -> Vec<Conversion> {
-        vec![Conversion::new("preview")
-            .fit(Fit::Contain, 300, 300)
-            .non_queued()]
+        vec![Conversion::new("thumb").width(160).non_queued()]
     }
 }
 ```
 
-Register the model with `library.register_model(your_model)` before adding files to use its conversions. The `MediaObserver` above removes its media when the model is deleted. Soft deletion preserves the files. You can also use a `ModelRef` directly when you don't need model-specific collections or conversions.
+Load a persisted model with its native query builder. `media_owner()` derives its primary key and morph name from native model metadata. Integer and string keys stay distinct.
+
+```rust
+let article = Article::query().find(article.id).await?.unwrap();
+library.register_model(&article)?;
+let owner = article.media_owner()?;
+let media = library.add_media_from_bytes(&owner, "photo.png", std::fs::read(&path_to_file)?)
+    .to_media_collection("photos", None).await?;
+assert!(media.has_generated_conversion("thumb"));
+```
+
+Register current model instances in each ingestion and regeneration process when using model-specific definitions. Definitions can inspect the media's metadata. Queue payloads carry the resolved conversion, so workers do not reconstruct the owner model.
+
+## Owner deletion
+
+The real framework has pre-delete `Hooks`, not a global post-delete observer. Add `#[model(hooks)]` and implement `Hooks::deleting` to call `laravel::resolve::<MediaLibrary>().await?.delete_owner(&self.media_owner()?, false).await?`. Wrap the owner deletion in `db::transaction(async |_| { ... }).await` so owner and media rows roll back together. Bulk query deletion bypasses hooks.
+
+No soft deletes are provided by framework 0.1.0. If your app implements its own archival behavior, do not call `delete_owner` when archiving. Passing `true` preserves media for an intentional hard deletion.

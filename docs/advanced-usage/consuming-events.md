@@ -3,54 +3,21 @@ title: Consuming events
 weight: 8
 ---
 
-The media library will fire the following events that your handlers can listen for:
+The package dispatches a real typed `MediaEvent` through the framework dispatcher. It contains `name` and `media`, not an erased stand-in JSON payload. Names are `media.added`, `media.deleted`, `media.conversion_will_start`, `media.conversion_completed` and `media.responsive_images_generated`.
 
-### MediaHasBeenAddedEvent
-
-This event is fired after a file has been saved to disk.
-
-Listen for `media.added`; its payload contains the `Media` object of which the file has been stored.
-
-### ConversionWillStartEvent
-
-This event is fired right before a conversion will start.
-
-Listen for `media.conversion_will_start`. Its payload contains two properties:
-
-- `media`: the `Media` object of which a conversion will be started.
-- `conversion`: the `Conversion` that will start.
-
-### ConversionHasBeenCompletedEvent
-
-This event is fired when a conversion has been completed.
-
-Listen for `media.conversion_completed`. Its payload contains two properties:
-
-- `media`: the `Media` object of which a conversion has been completed.
-- `conversion`: the `Conversion` that has just been completed.
-
-### CollectionHasBeenClearedEvent
-
-This event will be fired after a collection has been cleared.
-
-Listen for `media.collection_cleared`. Its payload identifies the owner, collection and any excluded media IDs.
-
-## Sample usage
-
-First you must create a listener. Here's one that will log the paths of added media. Register it before constructing the library:
+Register listeners with `Application::configure().with_events(...)`:
 
 ```rust
-use spatie_laravel_contracts::Events;
-use spatie_laravel_standin::adapters::LocalEvents;
-use spatie_medialibrary::Media;
-use std::sync::Arc;
+use laravel::{Application, event::Event};
+use spatie_medialibrary::MediaEvent;
 
-let mut events = LocalEvents::default();
-events.listen("media.added", Arc::new(|event| {
-    let media: Media = serde_json::from_value(event.payload.clone())?;
-    println!("file {} has been saved for media {}", media.original_path, media.id);
-    Ok(())
-}));
+let app = Application::configure()
+    .with_events(|events, _| {
+        events.listen(|event: Event<MediaEvent>| async move {
+            println!("{}: {}", event.name, event.media.id);
+        });
+    })
+    .create();
 ```
 
-The library also emits `media.deleted` and `media.responsive_images_generated`. Events saved inside a transaction are delivered after commit, through `dispatch_outbox` or the worker. See [delivery guarantees](../storage-and-delivery.md#transactions-and-retries) when a listener has external side effects.
+Ordinary native listeners inside a transaction run after commit and are discarded on rollback. They are not a durable event outbox. Listeners that opt into native at-dispatch delivery own their rollback behavior. See [transaction guarantees](../storage-and-delivery.md#transactions-and-retries).

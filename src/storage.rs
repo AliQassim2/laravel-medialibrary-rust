@@ -1,9 +1,6 @@
 use crate::{Error, Media, Result};
-use spatie_laravel_contracts::Disk;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io::Read,
-};
+use futures_util::future::BoxFuture;
+use std::{collections::BTreeSet, io::Read};
 
 pub trait PathGenerator: Send + Sync {
     fn directory(&self, media: &Media) -> String;
@@ -47,31 +44,33 @@ impl FileNamer for DefaultFileNamer {
 }
 
 pub trait FileRemover: Send + Sync {
-    fn remove(&self, media: &Media, storage: &mut Storage<'_>) -> Result<()>;
+    fn remove<'a>(&'a self, media: &'a Media) -> BoxFuture<'a, Result<()>>;
 }
 
 pub struct ExactFileRemover;
 impl FileRemover for ExactFileRemover {
-    fn remove(&self, media: &Media, storage: &mut Storage<'_>) -> Result<()> {
-        let paths: BTreeSet<_> = std::iter::once((&media.disk, &media.original_path))
-            .chain(
-                media
-                    .generated_conversions
-                    .values()
-                    .map(|path| (&media.conversions_disk, path)),
-            )
-            .chain(
-                media
-                    .responsive_images
-                    .values()
-                    .flatten()
-                    .map(|image| (&media.conversions_disk, &image.path)),
-            )
-            .collect();
-        for (disk, path) in paths {
-            storage.delete(disk, path)?;
-        }
-        Ok(())
+    fn remove<'a>(&'a self, media: &'a Media) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let paths: BTreeSet<_> = std::iter::once((&media.disk, &media.original_path))
+                .chain(
+                    media
+                        .generated_conversions
+                        .values()
+                        .map(|path| (&media.conversions_disk, path)),
+                )
+                .chain(
+                    media
+                        .responsive_images
+                        .values()
+                        .flatten()
+                        .map(|image| (&media.conversions_disk, &image.path)),
+                )
+                .collect();
+            for (disk, path) in paths {
+                laravel::storage::disk(disk)?.delete(path).await?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -81,103 +80,6 @@ pub trait UrlGenerator: Send + Sync {
         Err(Error::Invalid(
             "temporary URLs require a signing adapter".into(),
         ))
-    }
-}
-
-/// A named registry of framework disks. Ownership stays with the application.
-#[derive(Default)]
-pub struct Storage<'a> {
-    disks: BTreeMap<String, &'a mut dyn Disk>,
-}
-impl<'a> Storage<'a> {
-    pub fn new() -> Self {
-        Self::default()
-    }
-    pub fn add(&mut self, name: impl Into<String>, disk: &'a mut dyn Disk) {
-        self.disks.insert(name.into(), disk);
-    }
-    pub fn read(&self, disk: &str, path: &str) -> Result<Box<dyn Read + Send>> {
-        validate_path(path)?;
-        Ok(self
-            .disks
-            .get(disk)
-            .ok_or_else(|| Error::Disk(disk.into()))?
-            .read(path)?)
-    }
-    pub fn write(&mut self, disk: &str, path: &str, reader: &mut dyn Read) -> Result<u64> {
-        validate_path(path)?;
-        Ok(self
-            .disks
-            .get_mut(disk)
-            .ok_or_else(|| Error::Disk(disk.into()))?
-            .write(path, reader)?)
-    }
-    pub fn write_with_headers(
-        &mut self,
-        disk: &str,
-        path: &str,
-        reader: &mut dyn Read,
-        headers: &BTreeMap<String, String>,
-    ) -> Result<u64> {
-        validate_path(path)?;
-        Ok(self
-            .disks
-            .get_mut(disk)
-            .ok_or_else(|| Error::Disk(disk.into()))?
-            .write_with_headers(path, reader, headers)?)
-    }
-    pub fn files(&self, disk: &str, prefix: &str) -> Result<Vec<String>> {
-        if !prefix.is_empty() {
-            validate_path(prefix)?;
-        }
-        Ok(self
-            .disks
-            .get(disk)
-            .ok_or_else(|| Error::Disk(disk.into()))?
-            .files(prefix)?)
-    }
-    pub fn get(&self, disk: &str, path: &str) -> Result<Vec<u8>> {
-        validate_path(path)?;
-        Ok(self
-            .disks
-            .get(disk)
-            .ok_or_else(|| Error::Disk(disk.into()))?
-            .get(path)?)
-    }
-    pub fn put(&mut self, disk: &str, path: &str, bytes: &[u8]) -> Result<()> {
-        validate_path(path)?;
-        Ok(self
-            .disks
-            .get_mut(disk)
-            .ok_or_else(|| Error::Disk(disk.into()))?
-            .put(path, bytes)?)
-    }
-    pub fn delete(&mut self, disk: &str, path: &str) -> Result<()> {
-        validate_path(path)?;
-        Ok(self
-            .disks
-            .get_mut(disk)
-            .ok_or_else(|| Error::Disk(disk.into()))?
-            .delete(path)?)
-    }
-    pub fn contains_disk(&self, disk: &str) -> bool {
-        self.disks.contains_key(disk)
-    }
-    pub fn url(&self, disk: &str, path: &str) -> Result<String> {
-        validate_path(path)?;
-        Ok(self
-            .disks
-            .get(disk)
-            .ok_or_else(|| Error::Disk(disk.into()))?
-            .url(path)?)
-    }
-    pub fn temporary_url(&self, disk: &str, path: &str, expires_at: u64) -> Result<String> {
-        validate_path(path)?;
-        Ok(self
-            .disks
-            .get(disk)
-            .ok_or_else(|| Error::Disk(disk.into()))?
-            .temporary_url(path, expires_at)?)
     }
 }
 
