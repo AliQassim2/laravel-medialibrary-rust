@@ -36,9 +36,9 @@ Advanced filters, canvas/border/positioned overlay operations, pixel-based focal
 
 ## Scheduling
 
-`queued()` is the default. Jobs use the real framework and run through `queue:work --queue=media`. They carry the resolved definition. Dispatch happens after commit and is discarded on rollback, but has the [native crash window](../storage-and-delivery.md#transactions-and-retries).
+New definitions inherit `queue_conversions_by_default` (initially `true`). Use `queued()` to explicitly request the queue regardless of that default. Jobs use the real framework and run through `queue:work --queue=media`. They carry the resolved definition. Dispatch happens after commit and is discarded on rollback, but has the [native crash window](../storage-and-delivery.md#transactions-and-retries).
 
-`non_queued()` runs after the surrounding transaction commits. `queue_conversions_by_default = false` also maps queued definitions to immediate execution. Reload the media after an outer transaction or worker finishes.
+`non_queued()` runs after the surrounding transaction commits. `queue_conversions_by_default = false` makes definitions without an explicit scheduling choice run immediately; it does not override `queued()`. Reload the media after an outer transaction or worker finishes. Queue connection and name come from [native configuration](../installation-setup.md); [custom job types](../advanced-usage/maintenance.md#custom-jobs) may select their own queue.
 
 `deferred()` definitions are rejected by this integration. There is no after-response scheduler substitute. Choose native queued work for background processing.
 

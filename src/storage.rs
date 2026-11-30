@@ -27,7 +27,21 @@ impl PathGenerator for DefaultPathGenerator {
 }
 
 pub trait FileNamer: Send + Sync {
+    fn original_file_name(&self, name: &str) -> String {
+        name.into()
+    }
     fn conversion_file_name(&self, media: &Media, conversion: &str, extension: &str) -> String;
+    fn responsive_file_name(
+        &self,
+        media: &Media,
+        conversion: &str,
+        width: u32,
+        height: u32,
+    ) -> String {
+        let name = self.conversion_file_name(media, conversion, "jpg");
+        let stem = name.strip_suffix(".jpg").unwrap_or(&name);
+        format!("{stem}-{width}x{height}.jpg")
+    }
     fn download_file_name(&self, media: &Media) -> String {
         media.file_name.clone()
     }

@@ -19,7 +19,7 @@ See [defining conversions](../converting-images/defining-conversions.md) for exa
 
 ### queued
 
-`conversion.queued()` schedules it for a worker. This is the default. The library-wide `queue_conversions_by_default = false` setting runs queued definitions inline instead.
+`conversion.queued()` explicitly schedules it for a worker, even when `queue_conversions_by_default = false`. Definitions without an explicit scheduling choice inherit that library setting, which defaults to `true`.
 
 ### non_queued
 

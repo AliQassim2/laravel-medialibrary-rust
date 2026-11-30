@@ -58,6 +58,10 @@ pub fn application(root: &Path) -> Application {
     application_with(root, MediaLibrary::new(), Events::default())
 }
 
+pub fn migrations() -> laravel::db::Migrations {
+    laravel::db::migrations!("tests/support/migrations")
+}
+
 pub fn application_with(root: &Path, library: MediaLibrary, events: Events) -> Application {
     let root = root.to_owned();
     Application::configure()
@@ -89,9 +93,7 @@ pub fn application_with(root: &Path, library: MediaLibrary, events: Events) -> A
         .with_services(move |services| {
             services.instance(library);
             services.instance(events);
-            services
-                .migrations()
-                .add(laravel::db::migrations!("tests/support/migrations"));
+            services.migrations().add(migrations());
         })
         .with_routing(|routing, _| {
             routing.web(|route| {
