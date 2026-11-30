@@ -618,15 +618,25 @@ impl MediaLibrary {
     ) -> Result<laravel::storage::FileResponse> {
         let (disk, path) = self.get_path(media, conversion)?;
         let disk = storage::disk(disk)?;
-        Ok(if inline {
+        let response = if inline {
             disk.response(path)?
         } else {
             disk.download(path)?
+        };
+        Ok(if conversion.is_empty() {
+            response.content_type(&media.mime_type)
+        } else {
+            response
         })
     }
     pub fn attachment(&self, media: &Media, conversion: &str) -> Result<laravel::mail::Attachment> {
         let (disk, path) = self.get_path(media, conversion)?;
-        Ok(laravel::mail::Attachment::from_storage_disk(disk, path))
+        let attachment = laravel::mail::Attachment::from_storage_disk(disk, path);
+        Ok(if conversion.is_empty() {
+            attachment.content_type(&media.mime_type)
+        } else {
+            attachment
+        })
     }
     pub fn add_media_from_upload<'a>(
         &'a self,

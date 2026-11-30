@@ -18,16 +18,21 @@ async fn native_http_download_archive_and_storage_mail_attachment() -> laravel::
         let library = laravel::resolve::<MediaLibrary>().await?;
         let media = library
             .add_media_from_string(&ModelRef::new("Article", 1), "actual disk bytes")
+            .using_file_name("download.bin")
             .to_media_collection("docs", None)
             .await?;
         let attachment = library.attachment(&media, "")?;
         assert_eq!(attachment.bytes().await?.as_ref(), b"actual disk bytes");
-        assert_eq!(attachment.file_name(), "text.txt");
+        assert_eq!(attachment.file_name(), "download.bin");
+        assert_eq!(attachment.mime_type(), "text/plain");
         Ok::<_, laravel::Error>(())
     })
     .await?;
     let download = app.get("/download").await;
-    download.assert_ok().assert_download("text.txt");
+    download
+        .assert_ok()
+        .assert_download("download.bin")
+        .assert_header("content-type", "text/plain");
     assert_eq!(download.text(), "actual disk bytes");
     let archive = app.get("/archive").await;
     archive
