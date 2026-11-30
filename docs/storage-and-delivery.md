@@ -39,6 +39,6 @@ Immediate conversions run after commit. An error then does not mean the original
 
 ## Application integration
 
-Register `MediaServiceProvider` and use the native `Config`, disks, ORM, events and worker. Authentication, routing, tenant selection, process supervision and mail transport belong to the app. Framework mail attachments can refer to storage, but native SMTP delivery is absent. Blade and translation services are not available; this package does not emulate them.
+Register `service_provider()` and use the native `Config`, disks, ORM, events and worker. Authentication, routing, tenant selection, process supervision and mail transport belong to the app. Framework mail attachments can refer to storage, but native SMTP delivery is absent. Blade and translation services are not available; this package does not emulate them.
 
 The stand-in's database and queue schemas are incompatible. There is no automatic production-data importer. Back up and migrate existing rows/files explicitly before switching.

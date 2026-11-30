@@ -10,7 +10,7 @@ use laravel::{
     testing::MakesConsoleRequests,
 };
 use spatie_medialibrary::{
-    Collection, Conversion, HasMedia, Media, MediaEvent, MediaLibrary, MediaServiceProvider,
+    Collection, Conversion, HasMedia, Media, MediaEvent, MediaLibrary, service_provider,
 };
 use std::{
     io::Cursor,
@@ -63,7 +63,7 @@ pub fn application_with(root: &Path, library: MediaLibrary, events: Events) -> A
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_providers(|providers| {
-            providers.add(MediaServiceProvider);
+            providers.add(service_provider());
         })
         .with_config(move |config, _| {
             let path = root.join("database.sqlite");

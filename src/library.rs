@@ -16,6 +16,7 @@ use laravel::model::{create, update};
 use laravel::{db, storage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use spatie_package_tools::Package;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Read, Seek, Write},
@@ -63,23 +64,21 @@ impl Default for Config {
     }
 }
 
-pub struct MediaServiceProvider;
-impl ServiceProvider for MediaServiceProvider {
-    fn config(&self, config: &mut laravel::config::Config, _: &laravel::config::Env) {
-        config.set(Config::default());
-    }
-    fn register(&self, app: &mut laravel::container::Registrar) {
-        app.migrations().add(db::migrations!("migrations"));
-        app.commands()
-            .add::<maintenance::Clear>()
-            .add::<maintenance::Regenerate>()
-            .add::<maintenance::Clean>();
-        app.singleton(|app| async move {
-            let mut library = MediaLibrary::new();
-            library.config = app.config().section::<Config>().clone();
-            Ok(library)
-        });
-    }
+/// Register media defaults, embedded migrations, maintenance commands and the library.
+pub fn service_provider() -> impl ServiceProvider {
+    Package::new("media-library")
+        .config_defaults(Config::default())
+        .migrations(db::migrations!("migrations"))
+        .command::<maintenance::Clear>()
+        .command::<maintenance::Regenerate>()
+        .command::<maintenance::Clean>()
+        .register(|app| {
+            app.singleton(|app| async move {
+                let mut library = MediaLibrary::new();
+                library.config = app.config().section::<Config>().clone();
+                Ok(library)
+            });
+        })
 }
 
 /// Register collections and conversions on a real framework model.

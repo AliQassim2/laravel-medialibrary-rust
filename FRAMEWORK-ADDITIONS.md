@@ -5,7 +5,7 @@ This private package uses the real crates.io `laravel-rust = 0.1.0`. The bundled
 | Responsibility | Real framework API |
 |---|---|
 | Media rows | `#[laravel::model::model] MediaRecord`, native queries and JSON columns |
-| Schema | `db::migrations!`, registered by `MediaServiceProvider` |
+| Schema | `db::migrations!`, registered by `service_provider()` |
 | Transactions | `db::transaction`, nested savepoints and `db::after_commit` |
 | Files | `storage::disk`, real local disks and configured framework backends |
 | Jobs | `Queueable`, `#[queue::job]`, native dispatch, `queue:work` |

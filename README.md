@@ -19,7 +19,7 @@ Requires Rust 1.99 or newer. This package is not published to crates.io. Use a l
 
 ```toml
 [dependencies]
-spatie-medialibrary = { path = "../laravel-medialibrary-rust" }
+spatie-laravel-medialibrary = { path = "../laravel-medialibrary-rust" }
 ```
 
 See [installation and setup](docs/installation-setup.md).
@@ -39,7 +39,7 @@ assert_eq!(owner.id, 42.into());
 
 Start with [installation](docs/installation-setup.md), [associating files](docs/basic-usage/associating-files.md), and [defining conversions](docs/converting-images/defining-conversions.md).
 
-Register `MediaServiceProvider` in your real application, configure its database and disks, and run native migrations. File operations are async within the application context. Run `queue:work --queue=media` for conversions and file cleanup. See [framework integration](FRAMEWORK-ADDITIONS.md) for native APIs and gaps.
+Register `service_provider()` in your real application, configure its database and disks, and run native migrations. File operations are async within the application context. Run `queue:work --queue=media` for conversions and file cleanup. See [framework integration](FRAMEWORK-ADDITIONS.md) for native APIs and gaps.
 
 Rust 2024, MSRV 1.99, MIT. Native optimization tools are optional. PDF/SVG/video generators require external programs or a custom image processor.
 

@@ -26,7 +26,7 @@ async fn main() -> laravel::Result<()> {
     let app = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_providers(|providers| {
-            providers.add(MediaServiceProvider);
+            providers.add(service_provider());
         })
         .with_config(move |config, _| {
             let mut connection = ConnectionConfig::new("sqlite::memory:");

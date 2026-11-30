@@ -3,7 +3,7 @@ title: Maintenance and workers
 weight: 20
 ---
 
-`MediaServiceProvider` registers native framework console commands. Run them in your application's binary with its real database/disks and configured `MediaLibrary`. The optional `runtime` feature builds a minimal framework application, not the old JSON-configured stand-in.
+`service_provider()` registers native framework console commands. Run them in your application's binary with its real database/disks and configured `MediaLibrary`. The optional `runtime` feature builds a minimal framework application, not the old JSON-configured stand-in.
 
 ## Clear and regenerate
 

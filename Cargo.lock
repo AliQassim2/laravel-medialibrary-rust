@@ -3803,7 +3803,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "spatie-medialibrary"
+name = "spatie-laravel-medialibrary"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
@@ -3817,6 +3817,7 @@ dependencies = [
  "serde_json",
  "spatie-image",
  "spatie-image-optimizer",
+ "spatie-laravel-package-tools",
  "tempfile",
  "thiserror",
  "tokio",
@@ -3824,6 +3825,14 @@ dependencies = [
  "url",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "spatie-laravel-package-tools"
+version = "0.1.0"
+source = "git+https://github.com/spatie/laravel-package-tools-rust?rev=09feff2a23651bc4c98242213f5f99f5763817a8#09feff2a23651bc4c98242213f5f99f5763817a8"
+dependencies = [
+ "laravel-rust",
 ]
 
 [[package]]
