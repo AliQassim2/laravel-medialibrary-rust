@@ -15,6 +15,8 @@ PHP-derived regression tests additionally use the framework's own testing tools:
 - `event::fake()` checks typed conversion and collection event payloads, including rollback suppression.
 - Native database assertions check persisted rows and jobs. Custom model/job regressions use a real custom table, native creating hooks, a database worker and maintenance commands.
 
+The refreshed in-memory fixtures use `for_testing("./")`. Framework 0.1.0 resolves SQLx's relative memory filename against the app root before inspecting its URL; a Windows drive prefix causes SQLx's URL round-trip to panic. The relative root keeps these native refreshed-database tests portable without patching the framework. File-backed integration tests still use absolute temporary paths and real database workers.
+
 Coverage includes real owners and delete hooks, restart persistence, conversion output, cleanup, transaction rollback, events, revision conflicts, rename rollback, collections, ordering, ZIP contents, responsive variants and scoped cleanup. Markdown examples also run in the real framework.
 
 Raster tests exercise the published image engine with upscaling/downscaling fit mappings, transparent canvases, ordered crop/rotate/resize operations, JPEG transparency flattening and quality boundaries. Existing queued conversion and responsive-image tests use the same engine against real database records and storage files. Native tests also check animation frame content, timing and loop counts.

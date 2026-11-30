@@ -9,7 +9,9 @@ use spatie_medialibrary::*;
 
 fn application() -> Application {
     Application::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        // Refresh round-trips SQLx's relative memory filename as a URL. A Windows drive prefix
+        // becomes an invalid URL port; a relative root ending in a forward slash avoids that.
+        .for_testing("./")
         .with_envs([
             ("DATABASE_URL", "sqlite::memory:"),
             ("MEDIA_DISK", "public"),
