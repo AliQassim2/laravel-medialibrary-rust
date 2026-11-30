@@ -13,7 +13,7 @@ This private integration targets the real `laravel-rust = 0.1.0`, Rust 1.99+, an
 
 ## Breaking integration changes
 
-The entire `framework/` workspace and its contracts/runtime are gone. `MediaLibrary::new()` no longer accepts stand-in services. Persistence and storage methods are async and run within a real application scope. Register `MediaServiceProvider`, configure native disks/database/queue, then run native migrations. The application owns queue tables.
+The entire `framework/` workspace and its contracts/runtime are gone. `MediaLibrary::new()` no longer accepts stand-in services. Persistence and storage methods are async and run within a real application scope. Register `service_provider()`, configure native disks/database/queue, then run native migrations. The application owns queue tables.
 
 Use the native ORM's `Hooks::deleting` inside a transaction for owner cleanup. Query-level bulk deletion bypasses hooks. There is no soft-delete emulation. Media rows disappear when deleted; their files are removed by the native worker, not synchronously.
 

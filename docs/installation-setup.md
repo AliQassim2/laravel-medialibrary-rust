@@ -8,17 +8,17 @@ This private package requires Rust 1.99+ and `laravel-rust = 0.1.0`. It is not p
 ```toml
 [dependencies]
 laravel = { package = "laravel-rust", version = "=0.1.0", features = ["database-sqlite"] }
-spatie-medialibrary = { path = "../laravel-medialibrary-rust" }
+spatie-laravel-medialibrary = { path = "../laravel-medialibrary-rust" }
 ```
 
-Register `MediaServiceProvider` in `Application::configure().with_providers(...)`. It adds the real ORM migration, the library singleton, defaults and maintenance commands. Configure the database and named disks through the application's normal configuration:
+Register `service_provider()` in `Application::configure().with_providers(...)`. It uses `spatie-laravel-package-tools` to add the real ORM migration, the library singleton, defaults and maintenance commands. Configure the database and named disks through the application's normal configuration:
 
 ```rust
 use laravel::{Application, config::{database::ConnectionConfig, filesystems::LocalDisk}};
-use spatie_medialibrary::MediaServiceProvider;
+use spatie_medialibrary::service_provider;
 
 let app = Application::configure()
-    .with_providers(|providers| { providers.add(MediaServiceProvider); })
+    .with_providers(|providers| { providers.add(service_provider()); })
     .with_config(|config, _| {
         config.database.default = "primary".into();
         config.database.add_connection("primary", ConnectionConfig::new("sqlite://storage/app.sqlite?mode=rwc"));

@@ -14,12 +14,15 @@ concurrency:
 env:
   RUSTFLAGS: -D warnings
   RUSTDOCFLAGS: -D warnings
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
 
 jobs:
   test:
     name: Stable / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.SPATIE_GITHUB_TOKEN }}
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +32,13 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Authenticate private dependency reads
+        shell: bash
+        run: |
+          test -n "$GH_TOKEN" || { echo 'Set SPATIE_GITHUB_TOKEN with private package read access'; exit 1; }
+          git config --global credential.https://github.com.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -52,8 +62,17 @@ jobs:
     name: MSRV / 1.99.0
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.SPATIE_GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Authenticate private dependency reads
+        shell: bash
+        run: |
+          test -n "$GH_TOKEN" || { echo 'Set SPATIE_GITHUB_TOKEN with private package read access'; exit 1; }
+          git config --global credential.https://github.com.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.0

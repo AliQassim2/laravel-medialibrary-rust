@@ -1,5 +1,5 @@
 [package]
-name = "spatie-medialibrary"
+name = "spatie-laravel-medialibrary"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
@@ -13,6 +13,9 @@ keywords = ["spatie", "media", "images"]
 categories = ["multimedia::images"]
 publish = false
 
+[lib]
+name = "spatie_medialibrary"
+
 [features]
 runtime = []
 
@@ -23,6 +26,7 @@ required-features = ["runtime"]
 
 [dependencies]
 laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-sqlite"] }
+spatie-laravel-package-tools = { git = "https://github.com/spatie/laravel-package-tools-rust", rev = "09feff2a23651bc4c98242213f5f99f5763817a8", features = ["database"] }
 tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread"] }
 tokio-util = { version = "0.7", features = ["io"] }
 futures-util = "0.3"

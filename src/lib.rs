@@ -19,8 +19,8 @@ pub use conversion::{
 };
 pub use generators::{GeneratingProcessor, GeneratorKind, ImageGenerator, NativeImageGenerator};
 pub use library::{
-    Config, FileAdder, HasMedia, MaintenanceReport, MediaEvent, MediaJob, MediaLibrary,
-    MediaServiceProvider, Selection,
+    Config, FileAdder, HasMedia, MaintenanceReport, MediaEvent, MediaJob, MediaLibrary, Selection,
+    service_provider,
 };
 pub use media::{Download, Media, MediaRecord, ModelKey, ModelRef, ResponsiveImage};
 pub use native::NativeProcessor;
