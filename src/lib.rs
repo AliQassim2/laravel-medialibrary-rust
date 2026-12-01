@@ -78,6 +78,9 @@ impl From<laravel::Error> for Error {
         if let Some(Self::Conflict(id)) = error.downcast_ref::<Self>() {
             return Self::Conflict(*id);
         }
+        if let Some(Self::Rejected(message)) = error.downcast_ref::<Self>() {
+            return Self::Rejected(message.clone());
+        }
         Self::Framework(error.into())
     }
 }
