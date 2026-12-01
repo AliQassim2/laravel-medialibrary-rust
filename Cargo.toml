@@ -1,6 +1,6 @@
 [package]
 name = "spatie-laravel-medialibrary"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -11,6 +11,10 @@ documentation = "https://github.com/spatie/laravel-medialibrary-rust/tree/main/d
 readme = "README.md"
 keywords = ["spatie", "media", "images"]
 categories = ["multimedia::images"]
+
+[package.metadata.docs.rs]
+all-features = true
+features = ["laravel/database-sqlite"]
 
 [lib]
 name = "spatie_medialibrary"
@@ -24,7 +28,7 @@ path = "src/main.rs"
 required-features = ["runtime"]
 
 [dependencies]
-laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-sqlite"] }
+laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database"] }
 spatie-laravel-package-tools = { version = "0.1.0", features = ["database"] }
 tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread"] }
 tokio-util = { version = "0.7", features = ["io"] }
@@ -43,6 +47,9 @@ tempfile = "3"
 url = "2.5.9"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 zip = { version = "9.8", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-sqlite"] }
 
 [lints.rust]
 unsafe_code = "forbid"

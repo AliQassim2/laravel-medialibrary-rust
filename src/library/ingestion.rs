@@ -85,16 +85,19 @@ impl MediaLibrary {
         owner: &ModelRef,
         url: &str,
     ) -> Result<FileAdder<'a>> {
-        let downloader = self.downloader.clone();
-        let url = url.to_owned();
-        let maximum = self.config.max_file_size;
-        let (name, input) = tokio::task::spawn_blocking(move || {
-            let (name, reader) = downloader.stream(&url, maximum)?;
-            Ok::<_, Error>((name, Input::spool(reader, maximum)?))
-        })
-        .await
-        .map_err(|error| Error::Download(error.to_string()))??;
-        Ok(FileAdder::new(self, owner.clone(), name, input))
+        let (name, mut file) = self
+            .downloader
+            .clone()
+            .fetch(url.to_owned(), self.config.max_file_size)
+            .await?;
+        self.validate_size(file.as_file().metadata()?.len())?;
+        file.rewind()?;
+        Ok(FileAdder::new(
+            self,
+            owner.clone(),
+            name,
+            Input::Spool(file),
+        ))
     }
     pub async fn add_media_from_disk<'a>(
         &'a self,

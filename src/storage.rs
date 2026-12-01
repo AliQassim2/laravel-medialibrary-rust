@@ -1,6 +1,13 @@
 use crate::{Error, Media, Result};
-use futures_util::future::BoxFuture;
-use std::{collections::BTreeSet, io::Read};
+use futures_util::{TryStreamExt, future::BoxFuture};
+use laravel::http::client::Client;
+use std::{
+    collections::BTreeSet,
+    io::{Read, Seek},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::io::AsyncWriteExt;
 
 pub trait PathGenerator: Send + Sync {
     fn directory(&self, media: &Media) -> String;
@@ -120,17 +127,39 @@ pub(crate) fn validate_file_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-pub trait Downloader: Send + Sync {
+pub trait Downloader: Send + Sync + 'static {
     fn download(&self, url: &str, maximum: u64) -> Result<(String, Vec<u8>)>;
     fn stream(&self, url: &str, maximum: u64) -> Result<(String, Box<dyn Read + Send>)> {
         let (name, bytes) = self.download(url, maximum)?;
         Ok((name, Box::new(std::io::Cursor::new(bytes))))
     }
+
+    /// Fetch into an owned temporary file. Existing synchronous implementations run off-thread.
+    /// Async downloaders may override this method; ingestion also checks the final file size.
+    fn fetch(
+        self: Arc<Self>,
+        url: String,
+        maximum: u64,
+    ) -> BoxFuture<'static, Result<(String, tempfile::NamedTempFile)>> {
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                let (name, reader) = self.stream(&url, maximum)?;
+                Ok((name, crate::input::spool(reader, maximum)?))
+            })
+            .await
+            .map_err(|error| Error::Download(error.to_string()))?
+        })
+    }
 }
 
 /// HTTP(S) downloads with certificate verification, a size cap and a total timeout.
+/// Async ingestion uses Laravel's dedicated client, including native HTTP fakes and tracing.
+/// Direct `download` and `stream` calls remain synchronous.
 /// Applications accepting untrusted URLs should inject a downloader with their SSRF policy.
-pub struct HttpDownloader;
+#[derive(Default)]
+pub struct HttpDownloader {
+    client: Client,
+}
 impl Downloader for HttpDownloader {
     fn download(&self, url: &str, maximum: u64) -> Result<(String, Vec<u8>)> {
         let (name, mut reader) = self.stream(url, maximum)?;
@@ -145,21 +174,7 @@ impl Downloader for HttpDownloader {
         Ok((name, bytes))
     }
     fn stream(&self, url: &str, maximum: u64) -> Result<(String, Box<dyn Read + Send>)> {
-        let url = url::Url::parse(url).map_err(|error| Error::Download(error.to_string()))?;
-        if !matches!(url.scheme(), "http" | "https")
-            || !url.username().is_empty()
-            || url.password().is_some()
-        {
-            return Err(Error::Download(
-                "only HTTP(S) URLs without credentials are allowed".into(),
-            ));
-        }
-        let name = url
-            .path_segments()
-            .and_then(Iterator::last)
-            .filter(|name| !name.is_empty())
-            .unwrap_or("download")
-            .to_owned();
+        let (url, name) = download_url(url)?;
         let client = reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
             .build()
@@ -171,4 +186,71 @@ impl Downloader for HttpDownloader {
             .map_err(|error| Error::Download(error.to_string()))?;
         Ok((name, Box::new(response.take(maximum.saturating_add(1)))))
     }
+
+    fn fetch(
+        self: Arc<Self>,
+        url: String,
+        maximum: u64,
+    ) -> BoxFuture<'static, Result<(String, tempfile::NamedTempFile)>> {
+        Box::pin(async move {
+            let (url, name) = download_url(&url)?;
+            tokio::time::timeout(Duration::from_secs(30), async {
+                let response = self
+                    .client
+                    .get(url.as_str())
+                    .stream()
+                    .await
+                    .map_err(|error| Error::Download(error.to_string()))?;
+                if response.failed() {
+                    return Err(Error::Download(format!(
+                        "HTTP status {}",
+                        response.status()
+                    )));
+                }
+                let mut chunks = response.chunks();
+                let mut temporary = tempfile::NamedTempFile::new()?;
+                let mut file = tokio::fs::File::from_std(temporary.reopen()?);
+                let mut size = 0_u64;
+                while let Some(chunk) = chunks
+                    .try_next()
+                    .await
+                    .map_err(|error| Error::Download(error.to_string()))?
+                {
+                    size = size.saturating_add(chunk.len() as u64);
+                    if size > maximum {
+                        return Err(Error::TooBig {
+                            actual: size,
+                            maximum,
+                        });
+                    }
+                    file.write_all(&chunk).await?;
+                }
+                file.flush().await?;
+                drop(file);
+                temporary.rewind()?;
+                Ok((name, temporary))
+            })
+            .await
+            .map_err(|error| Error::Download(error.to_string()))?
+        })
+    }
+}
+
+fn download_url(url: &str) -> Result<(url::Url, String)> {
+    let url = url::Url::parse(url).map_err(|error| Error::Download(error.to_string()))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(Error::Download(
+            "only HTTP(S) URLs without credentials are allowed".into(),
+        ));
+    }
+    let name = url
+        .path_segments()
+        .and_then(Iterator::last)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("download")
+        .to_owned();
+    Ok((url, name))
 }

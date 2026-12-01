@@ -491,3 +491,192 @@ async fn naming_hooks_and_typed_events_include_conversion_details(
     assert_eq!(events.dispatched::<CollectionCleared>()[0].owner, owner);
     Ok(())
 }
+
+#[laravel::test(app = crate::application)]
+async fn url_ingestion_uses_native_http_fakes_and_counts_all_stream_chunks(
+    _app: Application,
+) -> laravel::Result<()> {
+    use laravel::http::client;
+
+    let originals = storage::fake("public")?;
+    let http = client::fake()
+        .with("https://files.example/boundary.txt", "abc\ndef")
+        .with(
+            "https://files.example/oversize.txt",
+            client::response()
+                .header("content-length", "1")
+                .body("abc\ndefg"),
+        )
+        .prevent_stray_requests();
+    let mut library = MediaLibrary::new();
+    library.config.max_file_size = 7;
+    let owner = ModelRef::new("article", 31);
+    let media = library
+        .add_media_from_url(&owner, "https://files.example/boundary.txt")
+        .await?
+        .to_media_collection("documents", None)
+        .await?;
+
+    assert_eq!(media.file_name, "boundary.txt");
+    assert_eq!(media.size, 7);
+    originals
+        .assert_contents(&media.original_path, "abc\ndef")
+        .await;
+    let error = library
+        .add_media_from_url(&owner, "https://files.example/oversize.txt")
+        .await
+        .err()
+        .expect("oversize stream must fail");
+    assert!(
+        matches!(
+            error,
+            Error::TooBig {
+                actual: 8,
+                maximum: 7
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(library.get_media(&owner, "documents").await?.len(), 1);
+    http.assert_sent_count(2);
+    Ok(())
+}
+
+#[laravel::test(app = crate::application)]
+async fn url_ingestion_rejects_credentials_schemes_and_http_failures(
+    _app: Application,
+) -> laravel::Result<()> {
+    use laravel::http::client;
+
+    let http = client::fake()
+        .with("https://files.example/missing.txt", 404)
+        .with(
+            "https://files.example/unavailable.txt",
+            client::failed_connection(),
+        )
+        .prevent_stray_requests();
+    let library = MediaLibrary::new();
+    let owner = ModelRef::new("article", 32);
+    for url in [
+        "file:///etc/passwd",
+        "ftp://files.example/file.txt",
+        "https://user:password@files.example/file.txt",
+        "not a URL",
+        "https://files.example/missing.txt",
+        "https://files.example/unavailable.txt",
+    ] {
+        let error = library
+            .add_media_from_url(&owner, url)
+            .await
+            .err()
+            .expect("download must fail");
+        assert!(matches!(error, Error::Download(_)), "{error:?}");
+    }
+    http.assert_sent_count(2);
+    assert_eq!(MediaRecord::query().count().await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = crate::application)]
+async fn synchronous_custom_downloaders_keep_their_stream_override_and_size_cap(
+    _app: Application,
+) -> laravel::Result<()> {
+    struct StreamDownloader;
+    impl Downloader for StreamDownloader {
+        fn download(&self, _: &str, _: u64) -> Result<(String, Vec<u8>)> {
+            panic!("stream override must take precedence")
+        }
+        fn stream(&self, _: &str, _: u64) -> Result<(String, Box<dyn std::io::Read + Send>)> {
+            Ok((
+                "custom.txt".into(),
+                Box::new(std::io::Cursor::new("custom")),
+            ))
+        }
+    }
+    let originals = storage::fake("public")?;
+    let mut library = MediaLibrary::new();
+    library.downloader(StreamDownloader);
+    library.config.max_file_size = 6;
+    let owner = ModelRef::new("article", 33);
+    let media = library
+        .add_media_from_url(&owner, "custom://source")
+        .await?
+        .to_media_collection("documents", None)
+        .await?;
+    originals
+        .assert_contents(&media.original_path, "custom")
+        .await;
+
+    library.config.max_file_size = 5;
+    let error = library
+        .add_media_from_url(&owner, "custom://source")
+        .await
+        .err()
+        .expect("oversize custom stream must fail");
+    assert!(
+        matches!(
+            error,
+            Error::TooBig {
+                actual: 6,
+                maximum: 5
+            }
+        ),
+        "{error:?}"
+    );
+    Ok(())
+}
+
+#[laravel::test(app = crate::application)]
+async fn async_custom_downloaders_are_rewound_and_cannot_bypass_the_size_limit(
+    _app: Application,
+) -> laravel::Result<()> {
+    struct AsyncDownloader;
+    impl Downloader for AsyncDownloader {
+        fn download(&self, _: &str, _: u64) -> Result<(String, Vec<u8>)> {
+            panic!("async override must take precedence")
+        }
+        fn fetch(
+            self: std::sync::Arc<Self>,
+            _: String,
+            _: u64,
+        ) -> futures_util::future::BoxFuture<'static, Result<(String, tempfile::NamedTempFile)>>
+        {
+            Box::pin(async {
+                use std::io::Write;
+                let mut file = tempfile::NamedTempFile::new()?;
+                file.write_all(b"async")?;
+                Ok(("async.txt".into(), file))
+            })
+        }
+    }
+    let originals = storage::fake("public")?;
+    let mut library = MediaLibrary::new();
+    library.downloader(AsyncDownloader);
+    let owner = ModelRef::new("article", 34);
+    let media = library
+        .add_media_from_url(&owner, "custom://source")
+        .await?
+        .to_media_collection("documents", None)
+        .await?;
+    originals
+        .assert_contents(&media.original_path, "async")
+        .await;
+
+    library.config.max_file_size = 4;
+    let error = library
+        .add_media_from_url(&owner, "custom://source")
+        .await
+        .err()
+        .expect("oversize custom download must fail");
+    assert!(
+        matches!(
+            error,
+            Error::TooBig {
+                actual: 5,
+                maximum: 4
+            }
+        ),
+        "{error:?}"
+    );
+    Ok(())
+}

@@ -97,7 +97,7 @@ impl Default for MediaLibrary {
             file_remover: Arc::new(ExactFileRemover),
             url_generator: None,
             processor: Arc::new(RasterProcessor),
-            downloader: Arc::new(HttpDownloader),
+            downloader: Arc::new(HttpDownloader::default()),
             width_calculator: Arc::new(FileSizeOptimizedWidthCalculator),
             placeholder: Arc::new(BlurredPlaceholder),
         }
