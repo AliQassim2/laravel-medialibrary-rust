@@ -8,16 +8,7 @@ pub(crate) enum Input {
 
 impl Input {
     pub fn spool(reader: impl Read, maximum: u64) -> Result<Self> {
-        let mut temporary = tempfile::NamedTempFile::new()?;
-        let size = std::io::copy(&mut reader.take(maximum.saturating_add(1)), &mut temporary)?;
-        if size > maximum {
-            return Err(Error::TooBig {
-                actual: size,
-                maximum,
-            });
-        }
-        temporary.rewind()?;
-        Ok(Self::Spool(temporary))
+        Ok(Self::Spool(spool(reader, maximum)?))
     }
     pub fn len(&self) -> Result<u64> {
         Ok(match self {
@@ -50,4 +41,17 @@ impl Seek for Input {
             Self::Spool(file) => file.seek(position),
         }
     }
+}
+
+pub(crate) fn spool(reader: impl Read, maximum: u64) -> Result<tempfile::NamedTempFile> {
+    let mut temporary = tempfile::NamedTempFile::new()?;
+    let size = std::io::copy(&mut reader.take(maximum.saturating_add(1)), &mut temporary)?;
+    if size > maximum {
+        return Err(Error::TooBig {
+            actual: size,
+            maximum,
+        });
+    }
+    temporary.rewind()?;
+    Ok(temporary)
 }

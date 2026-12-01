@@ -48,10 +48,36 @@ jobs:
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked --all-targets --all-features
       - run: cargo test --locked --doc --all-features
-      - run: cargo doc --locked --no-deps --all-features
+      - run: cargo doc --locked --no-deps --all-features --features laravel/database-sqlite
       - name: Check documentation
         if: runner.os == 'Linux'
         run: python3 scripts/check-docs.py
+      - name: Check PostgreSQL and MySQL consumers without SQLite
+        if: runner.os == 'Linux'
+        run: |
+          for backend in postgres mysql; do
+            consumer="$RUNNER_TEMP/medialibrary-$backend"
+            mkdir -p "$consumer/src"
+            cat > "$consumer/Cargo.toml" <<EOF
+          [package]
+          name = "medialibrary-$backend-consumer"
+          version = "0.0.0"
+          edition = "2024"
+          [dependencies]
+          laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-$backend"] }
+          spatie-laravel-medialibrary = { path = "$GITHUB_WORKSPACE" }
+          EOF
+            echo 'fn main() { let _ = spatie_medialibrary::MediaLibrary::new(); let _ = spatie_medialibrary::service_provider(); }' > "$consumer/src/main.rs"
+            cargo tree --manifest-path "$consumer/Cargo.toml" -e features > "$consumer/features.txt"
+            if grep -E 'sqlx-sqlite|libsqlite3-sys' "$consumer/features.txt"; then
+              echo "$backend consumer unexpectedly enables SQLite"
+              exit 1
+            fi
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo check --manifest-path "$consumer/Cargo.toml"
+          done
+      - name: Verify package
+        if: runner.os == 'Linux'
+        run: cargo package --locked --features laravel/database-sqlite
       - name: Install native image tools
         if: runner.os == 'macOS'
         run: brew install imagemagick poppler ffmpeg

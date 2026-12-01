@@ -44,6 +44,67 @@ async fn native_http_download_archive_and_storage_mail_attachment() -> laravel::
 }
 
 #[tokio::test]
+async fn http_redirects_and_chunked_limits_use_the_native_downloader() -> laravel::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let server = tokio::spawn(async move {
+        for _ in 0..3 {
+            let (mut socket, _) = listener.accept().await?;
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await?);
+            }
+            let response: &[u8] = if request.starts_with(b"GET /redirect.txt ") {
+                b"HTTP/1.1 302 Found\r\nLocation: /actual.txt\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            } else if request.starts_with(b"GET /actual.txt ") {
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nabc\n\r\n3\r\ndef\r\n0\r\n\r\n"
+            } else {
+                // No terminator: the byte limit must fail before buffering the complete body.
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nabc\n\r\n4\r\ndefg\r\n"
+            };
+            socket.write_all(response).await?;
+        }
+        Ok::<_, std::io::Error>(())
+    });
+    let root = tempfile::tempdir()?;
+    let app = support::application(root.path());
+    support::migrate(&app).await;
+    app.scope(async || {
+        let mut library = MediaLibrary::new();
+        library.config.max_file_size = 7;
+        let owner = ModelRef::new("Article", 71);
+        let media = library
+            .add_media_from_url(&owner, &format!("http://{address}/redirect.txt"))
+            .await?
+            .to_media_collection("docs", None)
+            .await?;
+        assert_eq!(media.file_name, "redirect.txt");
+        assert_eq!(library.download(&media, "").await?.bytes, b"abc\ndef");
+        let error = library
+            .add_media_from_url(&owner, &format!("http://{address}/oversize.txt"))
+            .await
+            .err()
+            .expect("oversize chunked download must fail");
+        assert!(
+            matches!(
+                error,
+                Error::TooBig {
+                    actual: 8,
+                    maximum: 7
+                }
+            ),
+            "{error:?}"
+        );
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    server.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn ingestion_validation_streaming_copy_move_order_and_zip_use_real_disks()
 -> laravel::Result<()> {
     let root = tempfile::tempdir()?;

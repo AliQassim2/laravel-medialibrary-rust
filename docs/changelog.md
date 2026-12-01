@@ -3,5 +3,6 @@ title: Changelog
 weight: 6
 ---
 
+- Version 0.2 adds native fakeable streaming URL ingestion and async downloader overrides, leaves database driver selection to the application, and watches embedded migrations for rebuilds. See [upgrading](upgrading.md) for the changed downloader constructor and database features.
 - Version 0.1 includes media collections, storage, conversions, responsive images, downloads, temporary uploads and maintenance commands.
 - See the [changelog on GitHub](https://github.com/spatie/laravel-medialibrary-rust/blob/main/CHANGELOG.md).

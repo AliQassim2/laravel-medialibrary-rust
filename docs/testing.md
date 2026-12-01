@@ -11,6 +11,7 @@ weight: 99
 - `storage::fake(name)` checks file contents and existence on separate originals/derivatives disks.
 - `queue::fake()` checks native job types, queues and connections; separate worker tests execute the serialized jobs for real.
 - `event::fake()` checks typed conversion and collection event payloads, including rollback suppression.
+- `laravel::http::client::fake()` intercepts default URL ingestion. Download regressions cover multi-chunk size boundaries, misleading response lengths, HTTP failures, URL restrictions and synchronous custom stream overrides.
 - Native database assertions check persisted rows and jobs. Custom model/job regressions use a real custom table, native creating hooks, a database worker and maintenance commands.
 
 - Refreshed in-memory fixtures use `for_testing("./")` to avoid framework 0.1.0's Windows absolute-path URL round-trip bug. File-backed tests use absolute temporary paths and real workers.
@@ -24,4 +25,5 @@ cargo test --locked --all-features --test image_operations --test native_generat
 ```
 
 - CI runs stable on Linux/macOS/Windows, minimum Rust 1.99 on Linux, native conversions on macOS, and a RustSec audit. It does not publish crates or documentation.
-- Qualify live cloud storage and non-SQLite databases separately.
+- CI also compiles PostgreSQL-only and MySQL-only consuming applications and checks their feature graphs exclude SQLite. Qualify live cloud storage and non-SQLite database execution separately.
+- Laravel 0.1.0 requires at least one concrete database driver to compile its database module. For package verification, use `cargo package --locked --features laravel/database-sqlite`. For API docs, use `cargo doc --locked --all-features --features laravel/database-sqlite --no-deps`; docs.rs selects this feature too. These build settings do not enable SQLite for consuming applications.

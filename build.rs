@@ -36,6 +36,8 @@ fn examples(directory: &Path, output: &mut String) {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=migrations");
+    println!("cargo:rerun-if-changed=tests/support/migrations");
     println!("cargo:rerun-if-changed=docs");
     println!("cargo:rerun-if-changed=tests/docs/setup.rs");
     let mut output = String::new();
