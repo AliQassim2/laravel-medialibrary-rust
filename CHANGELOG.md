@@ -4,7 +4,7 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 
 ## Unreleased
 
-## 0.2.0
+## 0.1.1
 
 - Stream URL ingestion through a reusable Laravel HTTP client, with native HTTP fakes and tracing, bounded temporary-file storage and a total download timeout.
 - Add an async `Downloader::fetch` override while retaining synchronous custom downloaders and stream overrides. Construct the built-in downloader with `HttpDownloader::default()`.

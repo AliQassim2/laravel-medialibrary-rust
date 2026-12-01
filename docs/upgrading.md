@@ -3,9 +3,10 @@ title: Upgrading
 weight: 5
 ---
 
-## From 0.1 to 0.2
+## From 0.1.0 to 0.1.1
 
-- Set `spatie-laravel-medialibrary = "0.2.0"` and select a database driver on your application's Laravel dependency. The package no longer enables SQLite for every consumer. Existing applications already enabling a driver need no database configuration changes.
+- Version 0.1.1 includes API changes under this project's patch-only release policy. Review the following changes before updating.
+- Set `spatie-laravel-medialibrary = "0.1.1"` and select a database driver on your application's Laravel dependency. The package no longer enables SQLite for every consumer. Existing applications already enabling a driver need no database configuration changes.
 - Replace the unit value `HttpDownloader` with `HttpDownloader::default()`. It now owns a reusable Laravel HTTP client for async downloads.
 - Existing custom `Downloader::download` and `stream` implementations still work. The trait now requires owned (`'static`) implementations and has a default async `fetch` method. Use `fetch` to implement async network policies without blocking a worker thread.
 - `add_media_from_url` now honors `laravel::http::client::fake()`. Direct synchronous downloader calls still use their synchronous transport. See [custom downloaders](advanced-usage/using-a-custom-media-downloader.md).
