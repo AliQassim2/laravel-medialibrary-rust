@@ -33,6 +33,7 @@ The default raster processor uses published `spatie-image = 1.0.0` for still-ima
 - `Fill` centers the contained image on an exact-size transparent canvas without upscaling.
 - `FillMax` centers the contained image on an exact-size transparent canvas, allowing upscaling.
 - `Crop` scales to cover the rectangle, then crops the center; it never stretches the subject.
+- Extreme-aspect-ratio crops sample only the visible viewport when a full cover resize would exceed image limits. Input and output limits still apply; temporary previews also accept one-pixel-wide or one-pixel-high images.
 - `Stretch` resizes to the exact dimensions without preserving aspect ratio.
 - Contained dimensions use sequential, rounded axis calculations. Both the raster and native processors use this rule, including narrow images and rounding boundaries.
 - Follow a fit with `background([r, g, b, a])` to choose a canvas color. This uses the native processor. `crop` and `manual_crop` cut pixels without a cover resize.

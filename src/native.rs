@@ -106,7 +106,16 @@ impl ImageProcessor for NativeProcessor {
                 }
                 Manipulation::Resize { width, height, fit } => {
                     crate::conversion::dimensions(*width, *height)?;
-                    resize(&mut command, &width.to_string(), &height.to_string(), *fit);
+                    if *fit == Fit::Crop {
+                        self.crop(
+                            &mut command,
+                            *width,
+                            *height,
+                            &directory.path().join(format!("size-{index}")),
+                        )?;
+                    } else {
+                        resize(&mut command, &width.to_string(), &height.to_string(), *fit);
+                    }
                 }
                 Manipulation::Width(width) => {
                     crate::conversion::dimensions(*width, 1)?;
@@ -425,6 +434,69 @@ impl ImageProcessor for NativeProcessor {
         crate::conversion::read_encoded(output)
     }
 }
+
+impl NativeProcessor {
+    fn crop(
+        &self,
+        command: &mut Command,
+        width: u32,
+        height: u32,
+        size: &std::path::Path,
+    ) -> Result<()> {
+        // Measure the current coalesced canvas, including preceding manipulations.
+        let mut probe = Command::new(command.get_program());
+        probe
+            .args(command.get_args())
+            .args(["-format", "[%w,%h]\n"])
+            .arg(format!("info:{}", size.display()));
+        spatie_image_optimizer::run_command(
+            &mut probe,
+            self.timeout,
+            &spatie_image_optimizer::DummyLogger,
+        )?;
+        let sizes = std::fs::read_to_string(size)?;
+        let frame = sizes
+            .lines()
+            .next()
+            .ok_or_else(|| Error::Invalid("missing image dimensions".into()))?;
+        let [sw, sh]: [u32; 2] = serde_json::from_str(frame)?;
+        for (rw, rh) in crate::conversion::crop::stages(sw, sh, width, height) {
+            if crate::conversion::dimensions(rw, rh).is_err() {
+                // The viewport stays bounded even when the virtual cover is enormous.
+                command.args([
+                    "-virtual-pixel",
+                    "edge",
+                    "-filter",
+                    "Lanczos",
+                    "-set",
+                    "option:distort:viewport",
+                    &format!(
+                        "{width}x{height}+{}+{}",
+                        rw / 2 - width / 2,
+                        rh / 2 - height / 2
+                    ),
+                    "-distort",
+                    "AffineProjection",
+                    &format!("%[fx:{rw}/w],0,0,%[fx:{rh}/h],0,0"),
+                    "+repage",
+                    "+set",
+                    "option:distort:viewport",
+                    "+filter",
+                    "-virtual-pixel",
+                    "undefined",
+                ]);
+                return Ok(());
+            }
+            command.args(["-resize", &format!("{rw}x{rh}!")]);
+        }
+        command.args([
+            "-gravity", "NorthWest", "-extent",
+            &format!("{width}x{height}+%[fx:floor(w/2)-floor({width}/2)]+%[fx:floor(h/2)-floor({height}/2)]"),
+        ]);
+        Ok(())
+    }
+}
+
 fn resize(command: &mut Command, width: &str, height: &str, fit: Fit) {
     if fit == Fit::Crop && !width.is_empty() && !height.is_empty() {
         command.args([

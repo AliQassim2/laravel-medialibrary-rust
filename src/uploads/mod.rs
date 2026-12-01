@@ -86,10 +86,7 @@ impl<M: TemporaryUploadModel> TemporaryUploads<M> {
                 .set(M::CREATED_AT, timestamp())
                 .await?;
             let owner = ModelRef::from_model(&row)?;
-            let mut library = self.library.clone();
-            if let Some(preview) = &self.preview {
-                library.register_conversion(M::META.morph, preview.clone());
-            }
+            let library = &self.library;
             let mut adder = library.add_media_from_stream(&owner, file_name, &mut input)?;
             if !name.is_empty() {
                 adder = adder.using_name(name);
@@ -104,6 +101,15 @@ impl<M: TemporaryUploadModel> TemporaryUploads<M> {
                         .set(M::MEDIA_ID.name(), media.id),
                 )
                 .await?;
+            // A temporary upload is accepted only when its preview succeeds, not after commit.
+            if let Some(preview) = &self.preview
+                && let Err(error) = library.run_conversion(media.id, preview.clone()).await
+            {
+                library.remove_files(&library.find(media.id).await?).await?;
+                return Err(
+                    Error::Rejected(format!("preview could not be generated: {error}")).into(),
+                );
+            }
             Ok(media)
         })
         .await?;

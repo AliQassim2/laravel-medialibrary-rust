@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use spatie_image::{Image, ImageExt};
 use std::io::Cursor;
 
+pub(crate) mod crop;
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Fit {
     Contain,
@@ -578,14 +580,7 @@ fn apply(image: DynamicImage, manipulation: &Manipulation) -> Result<DynamicImag
         Manipulation::Resize { width, height, fit } => {
             dimensions(width, height)?;
             if fit == Fit::Crop {
-                let cover_height = f64::from(image.width()) / f64::from(image.height())
-                    > f64::from(width) / f64::from(height);
-                let mut image = image;
-                if image.width() < width || image.height() < height {
-                    image = resize_axis(image, width, height, width < height)?;
-                }
-                let image = resize_axis(image, width, height, cover_height)?;
-                center_canvas(image, width, height)
+                crop::resize(image, width, height)?
             } else if fit == Fit::Stretch {
                 image.fit(
                     spatie_image::Fit::Stretch,
@@ -708,28 +703,6 @@ fn center_canvas(image: DynamicImage, width: u32, height: u32) -> DynamicImage {
     let y = i64::from(height / 2) - i64::from(image.height() / 2);
     image::imageops::overlay(&mut canvas, &image, x, y);
     canvas
-}
-
-fn resize_axis(
-    image: DynamicImage,
-    width: u32,
-    height: u32,
-    by_height: bool,
-) -> Result<DynamicImage> {
-    let ratio = f64::from(image.width()) / f64::from(image.height());
-    let (width, height) = if by_height {
-        ((f64::from(height) * ratio).round().max(1.) as u32, height)
-    } else {
-        (width, (f64::from(width) / ratio).round().max(1.) as u32)
-    };
-    let (width, height) = fit_size(image.width(), image.height(), width, height, false);
-    dimensions(width, height)?;
-    Ok(image.fit(
-        spatie_image::Fit::Stretch,
-        width,
-        height,
-        image::Rgba([0; 4]),
-    )?)
 }
 
 // Size::resize considers both sequential axis orders. Rounding only the final ratio

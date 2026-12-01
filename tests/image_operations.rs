@@ -96,6 +96,13 @@ fn full_manipulations_keep_geometry_alignment_and_channel_semantics() -> Result<
     assert_eq!(*watermarked.get_pixel(0, 0), Rgba([200, 0, 10, 255]));
     assert!(watermarked.get_pixel(53, 27)[0] > 50);
     assert_eq!(*watermarked.get_pixel(79, 39), Rgba([10, 80, 150, 255]));
+    let mut cropped_overlay = Overlay::new(source());
+    cropped_overlay.width = Some(20);
+    cropped_overlay.height = Some(20);
+    cropped_overlay.position = Position::TopLeft;
+    cropped_overlay.fit = Fit::Crop;
+    let cropped_overlay = render(Conversion::new("cropped-overlay").watermark(cropped_overlay))?;
+    assert_eq!(*cropped_overlay.get_pixel(15, 19), Rgba([10, 80, 150, 255]));
     Ok(())
 }
 
@@ -163,12 +170,73 @@ fn animation_keeps_distinct_frames_delays_and_loop_count() -> Result<()> {
         &Conversion::new("still").width(6).format(OutputFormat::Png),
     )?;
     assert_eq!(image::load_from_memory(&still)?.dimensions(), (6, 3));
+    let cropped = NativeProcessor::default().convert(
+        &input,
+        "image/gif",
+        &Conversion::new("cropped-frames")
+            .fit(Fit::Stretch, 1, 2400)
+            .fit(Fit::Crop, 300, 300)
+            .width(70)
+            .format(OutputFormat::Gif),
+    )?;
+    let frames = image::codecs::gif::GifDecoder::new(Cursor::new(cropped))?
+        .into_frames()
+        .collect_frames()?;
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].buffer().dimensions(), (70, 70));
+    assert_eq!(frames[1].buffer().dimensions(), (70, 70));
+    assert!(frames[0].buffer().get_pixel(0, 0)[0] > 200);
+    assert!(frames[1].buffer().get_pixel(0, 0)[2] > 200);
+    assert_eq!(frames[0].delay().numer_denom_ms(), (70, 1));
+    assert_eq!(frames[1].delay().numer_denom_ms(), (130, 1));
     Ok(())
 }
 
 #[test]
 fn fit_modes_follow_reference_size_and_canvas_rules() -> Result<()> {
     check_fit_modes(&RasterProcessor)
+}
+
+#[test]
+fn bounded_crops_preserve_lanczos_samples_and_odd_center_offsets() -> Result<()> {
+    for (sw, sh, width, height, rw, rh) in [(32768, 1, 2, 3, 98304, 3), (1, 32768, 2, 2, 2, 65536)]
+    {
+        let source = RgbaImage::from_fn(sw, sh, |x, y| {
+            let i = x + y;
+            Rgba([
+                (i * 37 % 251) as u8,
+                (i * 13 % 241) as u8,
+                190,
+                (i * 23 % 256) as u8,
+            ])
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        source.write_to(&mut bytes, ImageFormat::Png)?;
+        let actual = RasterProcessor.convert(
+            bytes.get_ref(),
+            "image/png",
+            &Conversion::new("bounded")
+                .fit(Fit::Crop, width, height)
+                .format(OutputFormat::Png),
+        )?;
+        let actual = image::load_from_memory(&actual)?.to_rgba8();
+        // These virtual canvases exceed the axis limit but have few enough pixels to
+        // evaluate the original full-resize algorithm independently as a reference.
+        let expected = image::DynamicImage::ImageRgba8(source)
+            .resize_exact(rw, rh, image::imageops::FilterType::Lanczos3)
+            .crop_imm(rw / 2 - width / 2, rh / 2 - height / 2, width, height)
+            .to_rgba8();
+        assert_eq!(actual.dimensions(), expected.dimensions());
+        assert!(
+            actual
+                .as_raw()
+                .iter()
+                .zip(expected.as_raw())
+                .all(|(a, b)| a.abs_diff(*b) <= 1),
+            "{sw}x{sh}"
+        );
+    }
+    Ok(())
 }
 
 #[test]
@@ -179,6 +247,33 @@ fn native_fit_modes_follow_reference_size_and_canvas_rules() -> Result<()> {
 
 fn check_fit_modes(processor: &dyn ImageProcessor) -> Result<()> {
     let input = source();
+    for (width, height) in [(2400, 1), (1, 2400), (2400, 600)] {
+        let input = RgbaImage::from_fn(width, height, |x, y| {
+            let position = if width > height { x } else { y };
+            if position < 1200 {
+                Rgba([220, 30, 10, 255])
+            } else {
+                Rgba([10, 60, 230, 255])
+            }
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        input.write_to(&mut bytes, ImageFormat::Png)?;
+        let output = processor.convert(
+            bytes.get_ref(),
+            "image/png",
+            &Conversion::new("thin-preview")
+                .fit(Fit::Crop, 300, 300)
+                .format(OutputFormat::Png),
+        )?;
+        let output = image::load_from_memory(&output)?.to_rgba8();
+        assert_eq!(output.dimensions(), (300, 300), "{width}x{height}");
+        assert!(output.get_pixel(0, 0)[0] > 150, "left/top crop half");
+        assert!(
+            output.get_pixel(299, 299)[2] > 150,
+            "right/bottom crop half"
+        );
+        assert!(output.pixels().all(|pixel| pixel[3] == 255));
+    }
     let odd_crop = processor.convert(
         &input,
         "image/png",
