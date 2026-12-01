@@ -66,7 +66,14 @@ async fn page(uploads: Inject<TemporaryUploads>, request: Request) -> laravel::R
     for collection in ["photos", "attachment"] {
         let mut items = Vec::new();
         for item in uploads.library.get_media(&owner, collection).await? {
-            items.push(serde_json::json!({"uuid": item.uuid, "name": item.name, "size": item.size, "custom_properties": item.custom_properties, "preview_url": uploads.library.get_url(&item, "").await?}));
+            let preview = if item.has_generated_conversion("preview") {
+                uploads.library.get_url(&item, "preview").await?
+            } else if item.mime_type.starts_with("image/") {
+                uploads.library.get_url(&item, "").await?
+            } else {
+                String::new()
+            };
+            items.push(serde_json::json!({"uuid": item.uuid, "name": item.name, "size": item.size, "custom_properties": item.custom_properties, "preview_url": preview}));
         }
         initial.insert(collection.into(), items.into());
     }
