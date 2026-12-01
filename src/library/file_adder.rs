@@ -21,6 +21,7 @@ impl<'a> FileAdder<'a> {
             conversions_disk: None,
             responsive: false,
             order: None,
+            uuid: None,
         }
     }
     pub fn using_name(mut self, name: impl Into<String>) -> Self {
@@ -114,7 +115,7 @@ impl<'a> FileAdder<'a> {
             id: 0,
             revision: 0,
             attributes: Default::default(),
-            uuid: uuid::Uuid::new_v4(),
+            uuid: self.uuid.unwrap_or_else(uuid::Uuid::new_v4),
             owner: self.owner,
             collection_name: collection.into(),
             name,
@@ -146,10 +147,16 @@ impl<'a> FileAdder<'a> {
             }
             media.id = library.repository.insert(&media).await?;
             // UUID keys don't depend on a rolled-back sequence value being reused.
+            // A move keeps its public UUID but must not overwrite the source's storage key.
+            let storage_key = if self.uuid.is_some() {
+                uuid::Uuid::new_v4()
+            } else {
+                media.uuid
+            };
             media.original_path = format!(
                 "{}/{}/{}",
                 library.path_generator.directory(&media),
-                media.uuid,
+                storage_key,
                 media.file_name
             );
             validate_path(&media.original_path)?;

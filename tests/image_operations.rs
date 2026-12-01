@@ -168,9 +168,36 @@ fn animation_keeps_distinct_frames_delays_and_loop_count() -> Result<()> {
 
 #[test]
 fn fit_modes_follow_reference_size_and_canvas_rules() -> Result<()> {
+    check_fit_modes(&RasterProcessor)
+}
+
+#[test]
+#[ignore = "requires ImageMagick 7"]
+fn native_fit_modes_follow_reference_size_and_canvas_rules() -> Result<()> {
+    check_fit_modes(&NativeProcessor::default())
+}
+
+fn check_fit_modes(processor: &dyn ImageProcessor) -> Result<()> {
     let input = source();
-    for fit in [Fit::Contain, Fit::Max, Fit::Fill, Fit::Crop, Fit::Stretch] {
-        let output = RasterProcessor.convert(
+    let odd_crop = processor.convert(
+        &input,
+        "image/png",
+        &Conversion::new("odd")
+            .fit(Fit::Crop, 31, 40)
+            .format(OutputFormat::Png),
+    )?;
+    let odd_crop = image::load_from_memory(&odd_crop)?.to_rgba8();
+    assert_eq!(*odd_crop.get_pixel(4, 0), Rgba([200, 0, 10, 255]));
+    assert_eq!(*odd_crop.get_pixel(5, 0), Rgba([10, 80, 150, 255]));
+    for fit in [
+        Fit::Contain,
+        Fit::Max,
+        Fit::Fill,
+        Fit::FillMax,
+        Fit::Crop,
+        Fit::Stretch,
+    ] {
+        let output = processor.convert(
             &input,
             "image/png",
             &Conversion::new("fit")
@@ -180,19 +207,19 @@ fn fit_modes_follow_reference_size_and_canvas_rules() -> Result<()> {
         let image = image::load_from_memory(&output)?.to_rgba8();
         assert_eq!(
             image.dimensions(),
-            if fit == Fit::Contain {
-                (160, 80)
-            } else {
-                (160, 120)
+            match fit {
+                Fit::Contain => (160, 80),
+                Fit::Max => (80, 40),
+                _ => (160, 120),
             }
         );
-        if matches!(fit, Fit::Fill | Fit::Max) {
+        if matches!(fit, Fit::Fill | Fit::FillMax) {
             assert_eq!(image.get_pixel(0, 0)[3], 0);
         }
         if fit == Fit::Fill {
             assert_eq!(*image.get_pixel(40, 40), Rgba([200, 0, 10, 255]));
         }
-        let smaller = RasterProcessor.convert(
+        let smaller = processor.convert(
             &input,
             "image/png",
             &Conversion::new("smaller")
@@ -202,16 +229,50 @@ fn fit_modes_follow_reference_size_and_canvas_rules() -> Result<()> {
         let smaller = image::load_from_memory(&smaller)?.to_rgba8();
         assert_eq!(
             smaller.dimensions(),
-            if fit == Fit::Contain {
+            if matches!(fit, Fit::Contain | Fit::Max) {
                 (40, 20)
             } else {
                 (40, 40)
             }
         );
-        if matches!(fit, Fit::Crop | Fit::Stretch) {
+        if fit == Fit::Stretch {
             assert!(smaller.get_pixel(10, 15)[0] > 150);
             assert!(smaller.get_pixel(30, 15)[2] > 100);
         }
+        if fit == Fit::Crop {
+            assert!(smaller.get_pixel(5, 15)[0] > 150);
+            assert!(smaller.get_pixel(15, 15)[2] > 100);
+        }
+    }
+    // Ported from spatie/image tests/Manipulations/FitTest.php, using its 340x280 input.
+    for (fit, width, height, expected) in [
+        (Fit::Contain, 100, 60, (73, 60)),
+        (Fit::Contain, 60, 100, (60, 50)),
+        (Fit::Contain, 200, 200, (200, 165)),
+        (Fit::Max, 100, 100, (100, 82)),
+        (Fit::Max, 250, 200, (243, 200)),
+        (Fit::Max, 500, 500, (340, 280)),
+        (Fit::Fill, 500, 500, (500, 500)),
+        (Fit::Fill, 250, 300, (250, 300)),
+        (Fit::Fill, 100, 100, (100, 100)),
+        (Fit::FillMax, 800, 400, (800, 400)),
+        (Fit::Crop, 500, 500, (500, 500)),
+        (Fit::Crop, 250, 300, (250, 300)),
+        (Fit::Crop, 100, 100, (100, 100)),
+        (Fit::Stretch, 100, 500, (100, 500)),
+    ] {
+        let bytes = processor.convert(
+            include_bytes!("fixtures/fit.jpg"),
+            "image/jpeg",
+            &Conversion::new("fit")
+                .fit(fit, width, height)
+                .format(OutputFormat::Png),
+        )?;
+        assert_eq!(
+            image::load_from_memory(&bytes)?.dimensions(),
+            expected,
+            "{fit:?} {width}x{height}"
+        );
     }
     Ok(())
 }

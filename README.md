@@ -44,6 +44,7 @@ Register `service_provider()` in your real application, configure its database a
 - Select a native media model with `use_media_model::<M>()`, including its own table, columns and creating hooks.
 - Select native conversion and responsive job types with `conversion_job(...)` and `responsive_job(...)`. Register the configured library in the application container so workers use the same model and strategies.
 - Regenerate missing files on their actual storage disk, replace derivatives with after-commit cleanup, and remove deprecated conversions through the native maintenance commands.
+- Add [temporary uploads and form components](docs/temporary-uploads.md), validate stored files, and attach or synchronize a model's collection from session-bound tokens.
 
 Rust 2024, MSRV 1.99, MIT. Native optimization tools are optional. PDF/SVG/video generators require external programs or a custom image processor.
 

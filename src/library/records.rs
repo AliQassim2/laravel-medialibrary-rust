@@ -174,6 +174,17 @@ impl MediaLibrary {
         disk: Option<&str>,
     ) -> Result<Media> {
         let media = self.find(id).await?;
+        self.copy_media_to(media, owner, collection, disk, false)
+            .await
+    }
+    async fn copy_media_to(
+        &self,
+        media: Media,
+        owner: &ModelRef,
+        collection: &str,
+        disk: Option<&str>,
+        preserve_uuid: bool,
+    ) -> Result<Media> {
         let download = self.download(&media, "").await?;
         let mut adder = self
             .add_media_from_bytes(owner, &media.file_name, download.bytes)
@@ -181,6 +192,9 @@ impl MediaLibrary {
             .set_order(media.order_column)
             .with_custom_properties(media.custom_properties);
         adder.manipulations = media.manipulations;
+        if preserve_uuid {
+            adder.uuid = Some(media.uuid);
+        }
         adder.to_media_collection(collection, disk).await
     }
     pub async fn move_media(
@@ -191,7 +205,10 @@ impl MediaLibrary {
         disk: Option<&str>,
     ) -> Result<Media> {
         db::transaction(async |_| {
-            let copy = self.copy_to(id, owner, collection, disk).await?;
+            let original = self.find(id).await?;
+            let copy = self
+                .copy_media_to(original, owner, collection, disk, true)
+                .await?;
             self.delete_media(id).await?;
             Ok(copy)
         })

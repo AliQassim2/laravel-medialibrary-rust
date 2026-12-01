@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="CSRF_TOKEN">
+<title>Manage article media</title>
+<style>
+body { max-width: 760px; margin: 40px auto; padding: 0 20px; color: #20272d; background: #fff; font: 16px/1.5 system-ui, sans-serif; }
+h1 { font-size: 28px; margin: 0 0 8px; }
+main > p { color: #515a63; max-width: 60ch; }
+form { display: grid; gap: 24px; }
+button[type=submit] { justify-self: start; padding: 10px 18px; min-height: 44px; border: 0; border-radius: 4px; font: inherit; color: white; background: #1f526e; cursor: pointer; }
+button[type=submit]:focus-visible { outline: 2px solid #1f526e; outline-offset: 3px; }
+button[type=submit]:active { background: #173d52; }
+COMPONENT_STYLES
+</style>
+<main>
+<h1>Manage article media</h1>
+<p>Upload files, edit their names and captions, then save the collection. Temporary uploads expire after 24 hours.</p>
+<form action="/save" method="post">
+<input type="hidden" name="_token" value="CSRF_TOKEN">
+<media-library-upload name="attachment" label="Single attachment" accept="image/*,.pdf,.txt"></media-library-upload>
+<media-library-collection name="media" label="Article photos" accept="image/*" properties="Caption"></media-library-collection>
+<button type="submit">Save collection</button>
+</form>
+</main>
+<script type="module">
+COMPONENT_SCRIPT
+const initial = INITIAL_ITEMS;
+document.querySelector('media-library-collection').value = initial.photos;
+document.querySelector('media-library-upload').value = initial.attachment;
+</script>
+</html>

@@ -9,6 +9,7 @@ pub enum Fit {
     Contain,
     Max,
     Fill,
+    FillMax,
     Stretch,
     Crop,
 }
@@ -507,7 +508,7 @@ pub(crate) fn dimensions(width: u32, height: u32) -> Result<()> {
     Ok(())
 }
 
-fn decode(input: &[u8]) -> Result<DynamicImage> {
+pub(crate) fn decode(input: &[u8]) -> Result<DynamicImage> {
     let mut reader = image::ImageReader::new(Cursor::new(input)).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(32_768);
@@ -576,14 +577,38 @@ fn apply(image: DynamicImage, manipulation: &Manipulation) -> Result<DynamicImag
         }
         Manipulation::Resize { width, height, fit } => {
             dimensions(width, height)?;
-            // Keep the port's existing fit contract, rather than inheriting different names.
-            let fit = match fit {
-                Fit::Contain => spatie_image::Fit::Contain,
-                Fit::Max => spatie_image::Fit::FillMax,
-                Fit::Fill => spatie_image::Fit::Fill,
-                Fit::Crop | Fit::Stretch => spatie_image::Fit::Stretch,
-            };
-            image.fit(fit, width, height, image::Rgba([0; 4]))?
+            if fit == Fit::Crop {
+                let cover_height = f64::from(image.width()) / f64::from(image.height())
+                    > f64::from(width) / f64::from(height);
+                let mut image = image;
+                if image.width() < width || image.height() < height {
+                    image = resize_axis(image, width, height, width < height)?;
+                }
+                let image = resize_axis(image, width, height, cover_height)?;
+                center_canvas(image, width, height)
+            } else if fit == Fit::Stretch {
+                image.fit(
+                    spatie_image::Fit::Stretch,
+                    width,
+                    height,
+                    image::Rgba([0; 4]),
+                )?
+            } else {
+                let (rw, rh) = fit_size(
+                    image.width(),
+                    image.height(),
+                    width,
+                    height,
+                    matches!(fit, Fit::Max | Fit::Fill),
+                );
+                dimensions(rw, rh)?;
+                let resized = image.fit(spatie_image::Fit::Stretch, rw, rh, image::Rgba([0; 4]))?;
+                if matches!(fit, Fit::Fill | Fit::FillMax) {
+                    center_canvas(resized, width, height)
+                } else {
+                    resized
+                }
+            }
         }
         Manipulation::Width(width) => {
             let height = ((u64::from(image.height()) * u64::from(width)
@@ -675,6 +700,55 @@ fn apply(image: DynamicImage, manipulation: &Manipulation) -> Result<DynamicImag
             ));
         }
     })
+}
+
+fn center_canvas(image: DynamicImage, width: u32, height: u32) -> DynamicImage {
+    let mut canvas = DynamicImage::new_rgba8(width, height);
+    let x = i64::from(width / 2) - i64::from(image.width() / 2);
+    let y = i64::from(height / 2) - i64::from(image.height() / 2);
+    image::imageops::overlay(&mut canvas, &image, x, y);
+    canvas
+}
+
+fn resize_axis(
+    image: DynamicImage,
+    width: u32,
+    height: u32,
+    by_height: bool,
+) -> Result<DynamicImage> {
+    let ratio = f64::from(image.width()) / f64::from(image.height());
+    let (width, height) = if by_height {
+        ((f64::from(height) * ratio).round().max(1.) as u32, height)
+    } else {
+        (width, (f64::from(width) / ratio).round().max(1.) as u32)
+    };
+    let (width, height) = fit_size(image.width(), image.height(), width, height, false);
+    dimensions(width, height)?;
+    Ok(image.fit(
+        spatie_image::Fit::Stretch,
+        width,
+        height,
+        image::Rgba([0; 4]),
+    )?)
+}
+
+// Size::resize considers both sequential axis orders. Rounding only the final ratio
+// changes dimensions (for example, 340x280 contained in 60x100 is 60x50, not 60x49).
+fn fit_size(sw: u32, sh: u32, width: u32, height: u32, no_upsize: bool) -> (u32, u32) {
+    fn axis(w: u32, h: u32, desired: u32, no_upsize: bool) -> (u32, u32) {
+        let next = if no_upsize { desired.min(w) } else { desired };
+        let other = (f64::from(next) / (f64::from(w) / f64::from(h)))
+            .round()
+            .max(1.) as u32;
+        (next, if no_upsize { other.min(h) } else { other })
+    }
+    let (w, h) = axis(sw, sh, width, no_upsize);
+    let (h, w) = axis(h, w, height, no_upsize);
+    if w <= width && h <= height {
+        return (w, h);
+    }
+    let (h, w) = axis(sh, sw, height, no_upsize);
+    axis(w, h, width, no_upsize)
 }
 
 /// Default PHP-compatible width calculation: approximately 30% fewer bytes per step.

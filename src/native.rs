@@ -426,18 +426,95 @@ impl ImageProcessor for NativeProcessor {
     }
 }
 fn resize(command: &mut Command, width: &str, height: &str, fit: Fit) {
-    let suffix = match fit {
-        Fit::Crop | Fit::Stretch => "!",
-        Fit::Fill => ">",
-        _ => "",
-    };
-    command.args(["-resize", &format!("{width}x{height}{suffix}")]);
-    if matches!(fit, Fit::Max | Fit::Fill) && !width.is_empty() && !height.is_empty() {
+    if fit == Fit::Crop && !width.is_empty() && !height.is_empty() {
+        command.args([
+            "-set", "option:fit_cover_height", &format!("%[fx:w/h>({width})/({height})]"),
+            "-set", "option:fit_up_width", &format!("%[fx:(w<({width})||h<({height}))?(({width})<({height})?max(1,round(({height})*w/h)):({width})):w]"),
+            "-set", "option:fit_up_height", &format!("%[fx:(w<({width})||h<({height}))?(({width})<({height})?({height}):max(1,round(({width})/(w/h)))):h]"),
+        ]);
+        resize(command, "%[fit_up_width]", "%[fit_up_height]", Fit::Contain);
+        command.args([
+            "-set",
+            "option:fit_crop_width",
+            &format!("%[fx:%[fit_cover_height]?max(1,round(({height})*w/h)):({width})]"),
+            "-set",
+            "option:fit_crop_height",
+            &format!("%[fx:%[fit_cover_height]?({height}):max(1,round(({width})/(w/h)))]"),
+        ]);
+        resize(
+            command,
+            "%[fit_crop_width]",
+            "%[fit_crop_height]",
+            Fit::Contain,
+        );
+    } else if matches!(fit, Fit::Crop | Fit::Stretch) || width.is_empty() || height.is_empty() {
+        let suffix = if fit == Fit::Crop {
+            "^"
+        } else if fit == Fit::Stretch {
+            "!"
+        } else {
+            ""
+        };
+        command.args(["-resize", &format!("{width}x{height}{suffix}")]);
+    } else {
+        let no_upsize = matches!(fit, Fit::Max | Fit::Fill);
+        let cap = |value: String, original: &str| {
+            if no_upsize {
+                format!("min({original},{value})")
+            } else {
+                value
+            }
+        };
+        // Evaluate against the current frame, after any preceding manipulations.
+        command.args([
+            "-set",
+            "option:fit_dw",
+            width,
+            "-set",
+            "option:fit_dh",
+            height,
+        ]);
+        let w1 = cap("%[fit_dw]".into(), "w");
+        let h1 = cap(format!("max(1,round(({w1})/(w/h)))"), "h");
+        let h2 = cap("%[fit_dh]".into(), "%[fit_h1]");
+        let w2 = cap(
+            "max(1,round((%[fit_h2])/(%[fit_h1]/%[fit_w1])))".into(),
+            "%[fit_w1]",
+        );
+        let h3 = cap("%[fit_dh]".into(), "h");
+        let w3 = cap(format!("max(1,round(({h3})/(h/w)))"), "w");
+        let w4 = cap("%[fit_dw]".into(), "%[fit_w3]");
+        let h4 = cap(
+            "max(1,round((%[fit_w4])/(%[fit_w3]/%[fit_h3])))".into(),
+            "%[fit_h3]",
+        );
+        for (key, value) in [
+            ("fit_w1", w1),
+            ("fit_h1", h1),
+            ("fit_h2", h2),
+            ("fit_w2", w2),
+            ("fit_h3", h3),
+            ("fit_w3", w3),
+            ("fit_w4", w4),
+            ("fit_h4", h4),
+        ] {
+            command.args(["-set", &format!("option:{key}"), &format!("%[fx:{value}]")]);
+        }
+        let fits = "(%[fit_w2]<=%[fit_dw]&&%[fit_h2]<=%[fit_dh])";
+        command.args([
+            "-resize",
+            &format!("%[fx:{fits}?%[fit_w2]:%[fit_w4]]x%[fx:{fits}?%[fit_h2]:%[fit_h4]]!"),
+        ]);
+    }
+    if matches!(fit, Fit::Crop | Fit::Fill | Fit::FillMax)
+        && !width.is_empty()
+        && !height.is_empty()
+    {
         command.args([
             "-gravity",
-            "Center",
+            "NorthWest",
             "-extent",
-            &format!("{width}x{height}"),
+            &format!("{width}x{height}+%[fx:floor(w/2)-floor(({width})/2)]+%[fx:floor(h/2)-floor(({height})/2)]"),
             "-gravity",
             "NorthWest",
         ]);

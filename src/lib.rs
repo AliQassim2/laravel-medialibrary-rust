@@ -14,6 +14,7 @@ mod media;
 mod native;
 mod repository;
 mod storage;
+pub mod uploads;
 
 pub use collection::{Collection, FileInfo};
 pub use config::Config;
