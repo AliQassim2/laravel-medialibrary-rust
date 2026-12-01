@@ -210,6 +210,7 @@ pub struct FileAdder<'a> {
     conversions_disk: Option<String>,
     responsive: bool,
     order: Option<i64>,
+    uuid: Option<uuid::Uuid>,
 }
 
 fn now() -> u64 {

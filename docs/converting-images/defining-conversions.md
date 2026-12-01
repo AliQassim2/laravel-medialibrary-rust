@@ -28,7 +28,15 @@ let thumb = Conversion::new("thumb")
 
 The default raster processor uses published `spatie-image = 1.0.0` for still-image resizing and encoding. Manipulations run in definition order. Existing pixel-based crops, rotations, flips, sharpening and absolute-coordinate watermarks operate on its compatible `DynamicImage` type. The decoder still enforces the package's image limits and applies EXIF orientation before manipulations.
 
-Media Library keeps its existing fit names. `Contain` preserves aspect ratio and allows upscaling. `Max` places that result on an exact-size transparent canvas, using the image crate's `FillMax`. `Fill` uses the same canvas without upscaling. `Crop` and `Stretch` both resize to exact dimensions without preserving aspect ratio; use `crop` or `manual_crop` for cropping. They deliberately do not map to the image crate's cover-and-center-crop mode.
+- `Contain` preserves aspect ratio and allows upscaling within the requested bounds.
+- `Max` preserves aspect ratio without upscaling or adding a canvas.
+- `Fill` centers the contained image on an exact-size transparent canvas without upscaling.
+- `FillMax` centers the contained image on an exact-size transparent canvas, allowing upscaling.
+- `Crop` scales to cover the rectangle, then crops the center; it never stretches the subject.
+- `Stretch` resizes to the exact dimensions without preserving aspect ratio.
+- Contained dimensions use sequential, rounded axis calculations. Both the raster and native processors use this rule, including narrow images and rounding boundaries.
+- Follow a fit with `background([r, g, b, a])` to choose a canvas color. This uses the native processor. `crop` and `manual_crop` cut pixels without a cover resize.
+- Regenerate existing `Crop` and `Max` conversions to apply their corrected geometry. Use `Stretch` for the former `Crop` behavior, or `FillMax` for the former `Max` behavior. Exhaustive `Fit` matches must include `FillMax`.
 
 Quality must be 1 through 100. In-process JPEG output now flattens transparency onto white, including tiny placeholders. In-process PNG quality controls lossless compression effort; WebP encoding is lossless. AVIF encoding is enabled, but AVIF decoding still needs the native processor.
 

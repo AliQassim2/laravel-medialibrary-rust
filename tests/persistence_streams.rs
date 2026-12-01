@@ -92,11 +92,13 @@ async fn ingestion_validation_streaming_copy_move_order_and_zip_use_real_disks()
         let copy = library
             .copy_to(first.id, &other, "copies", Some("conversions"))
             .await?;
+        assert_ne!(copy.uuid, first.uuid);
         assert_ne!(copy.original_path, first.original_path);
         assert_eq!(library.download(&copy, "").await?.bytes, b"moving source");
         let moved = library
             .move_media(second.id, &other, "copies", None)
             .await?;
+        assert_eq!(moved.uuid, second.uuid);
         assert!(matches!(
             library.find(second.id).await,
             Err(Error::NotFound(_))
