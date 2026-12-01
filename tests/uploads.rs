@@ -220,10 +220,12 @@ async fn upload_rules_enforce_inclusive_file_and_collection_boundaries() -> lara
             },
         ] {
             assert!(
-                uploads
-                    .attach("session", &owner, "photos", &items, true, &rejected)
-                    .await
-                    .is_err(),
+                matches!(
+                    uploads
+                        .attach("session", &owner, "photos", &items, true, &rejected)
+                        .await,
+                    Err(Error::Rejected(_))
+                ),
                 "{rejected:?}"
             );
             assert_eq!(TemporaryUpload::query().count().await?, 1);
@@ -304,7 +306,7 @@ async fn temporary_uploads_attach_sync_validate_session_and_prune() -> laravel::
                 height: Some(32..=32),
                 ..UploadRules::default()
             };
-            assert!(
+            assert!(matches!(
                 uploads
                     .attach(
                         "session-b",
@@ -314,10 +316,13 @@ async fn temporary_uploads_attach_sync_validate_session_and_prune() -> laravel::
                         true,
                         &rules
                     )
-                    .await
-                    .is_err()
-            );
-            assert!(uploads.discard("session-b", a.uuid).await.is_err());
+                    .await,
+                Err(Error::Rejected(_))
+            ));
+            assert!(matches!(
+                uploads.discard("session-b", a.uuid).await,
+                Err(Error::Rejected(_))
+            ));
             assert_eq!(TemporaryUpload::query().count().await?, 2);
             assert!(
                 uploads
