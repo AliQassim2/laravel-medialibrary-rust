@@ -1,5 +1,6 @@
 mod support;
 
+use futures_util::StreamExt;
 use laravel::{db, model::create, storage};
 use serde_json::json;
 use spatie_medialibrary::{uploads::*, *};
@@ -20,6 +21,75 @@ fn item(media: &Media, name: &str, order: i64) -> MediaRequestItem {
         order,
         custom_properties: json!({"caption": "a & b"}),
     }
+}
+
+struct BrokenPreview;
+impl ImageProcessor for BrokenPreview {
+    fn supports(&self, _: &str) -> bool {
+        true
+    }
+    fn convert(&self, _: &[u8], _: &str, _: &Conversion) -> Result<Vec<u8>> {
+        Err(Error::Invalid("preview failed".into()))
+    }
+}
+
+#[derive(laravel::queue::Queueable)]
+struct FailingPreviewJob {
+    id: i64,
+    conversion: Conversion,
+}
+
+#[laravel::queue::job(name = "test.failing-preview")]
+impl FailingPreviewJob {
+    async fn handle(
+        self,
+        library: laravel::container::Inject<MediaLibrary>,
+    ) -> laravel::Result<()> {
+        library
+            .perform_conversion(self.id, &self.conversion)
+            .await?;
+        Err(Error::Invalid("custom job failed after storing preview".into()).into())
+    }
+}
+
+#[tokio::test]
+async fn failed_preview_rejects_upload_without_rows_or_originals() -> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    let app = support::application(root.path());
+    support::migrate(&app).await;
+    app.scope(async || {
+        for (failed_job, reason) in [
+            (false, "preview failed"),
+            (true, "custom job failed after storing preview"),
+        ] {
+            let mut library = MediaLibrary::new();
+            if failed_job {
+                library.conversion_job(|id, conversion| FailingPreviewJob { id, conversion });
+            } else {
+                library.image_processor(BrokenPreview);
+            }
+            let mut uploads = TemporaryUploads::<TemporaryUpload>::new(library)?;
+            uploads.preview = uploads.preview.map(|preview| preview.non_optimized());
+            let result = uploads
+                .create("session", "test.png", support::image().as_slice(), "Test")
+                .await;
+            assert!(
+                matches!(result, Err(Error::Rejected(ref message)) if message.contains(reason)),
+                "{result:?}"
+            );
+            assert_eq!(TemporaryUpload::query().count().await?, 0);
+            assert_eq!(MediaRecord::query().count().await?, 0);
+            assert!(
+                storage::disk("public")?
+                    .all_files("")
+                    .next()
+                    .await
+                    .is_none()
+            );
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[laravel::model::model(table = "alternate_uploads", hooks)]
