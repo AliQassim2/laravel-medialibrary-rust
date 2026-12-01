@@ -4,20 +4,15 @@ weight: 4
 ---
 
 - Install Rust 1.99+ and use `laravel-rust = 0.1.0`.
-- Add a path dependency next to your application. This package is not published to crates.io:
+- Add the crates.io dependency to your application:
 
 ```toml
 [dependencies]
 laravel = { package = "laravel-rust", version = "=0.1.0", features = ["database-sqlite"] }
-spatie-laravel-medialibrary = { path = "../laravel-medialibrary-rust" }
+spatie-laravel-medialibrary = "0.1.0"
 ```
 
-- Add this patch to the application's workspace-root `Cargo.toml` so Image and Media Library share the pinned Image Optimizer. Cargo ignores patches declared inside dependencies:
-
-```toml
-[patch.crates-io]
-spatie-image-optimizer = { git = "https://github.com/spatie/image-optimizer-rust", rev = "8efa2ff6811f26d4bd15ad5186be50875f878b0b" }
-```
+- Image and Media Library use the same crates.io Image Optimizer dependency. No workspace-root patch is needed.
 
 - Register `service_provider()` through `with_providers`. Package Tools registers media migrations, the library singleton, defaults and maintenance commands.
 - Configure the application's database and named disks:

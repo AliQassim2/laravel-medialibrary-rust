@@ -980,7 +980,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3122,7 +3122,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3437,7 +3437,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3504,7 +3504,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3778,8 +3778,9 @@ dependencies = [
 
 [[package]]
 name = "spatie-image"
-version = "1.0.0"
-source = "git+https://github.com/spatie/image-rust?rev=3fc4d74000688cc12ae5d88346b80edfcce3a027#3fc4d74000688cc12ae5d88346b80edfcce3a027"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a56cb4ce637ef55e2438327135ba2641d63c8f857a025d3c65dc10f247067bbb"
 dependencies = [
  "image",
  "spatie-image-optimizer",
@@ -3788,8 +3789,9 @@ dependencies = [
 
 [[package]]
 name = "spatie-image-optimizer"
-version = "1.0.2"
-source = "git+https://github.com/spatie/image-optimizer-rust?rev=8efa2ff6811f26d4bd15ad5186be50875f878b0b#8efa2ff6811f26d4bd15ad5186be50875f878b0b"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b9af41cc758adbcb80f579dc2ad982df1e9a4048e03a70ef4876b42679403fa"
 dependencies = [
  "file-format",
  "same-file",
@@ -3828,7 +3830,8 @@ dependencies = [
 [[package]]
 name = "spatie-laravel-package-tools"
 version = "0.1.0"
-source = "git+https://github.com/spatie/laravel-package-tools-rust?rev=f6bd3392e3376617a7835b898d9b4daeae54bf55#f6bd3392e3376617a7835b898d9b4daeae54bf55"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a431947584d540352f4476ecd384a1871561e4e60de96586e5574b74f6d98c09"
 dependencies = [
  "laravel-rust",
 ]
@@ -4113,7 +4116,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4806,7 +4809,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
