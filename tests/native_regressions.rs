@@ -94,6 +94,46 @@ fn framework_failures_expose_their_source() {
     );
 }
 
+// Regression reported by MElkmeshi in #20.
+#[laravel::test]
+async fn package_migrations_are_optional_without_disabling_the_library() -> laravel::Result<()> {
+    for skip in [false, true] {
+        let app = Application::configure()
+            .for_testing("./")
+            .with_env("DB_CONNECTION", "sqlite")
+            .with_env("DATABASE_URL", "sqlite::memory:")
+            .with_providers(|providers| {
+                let provider = service_provider();
+                providers.add(if skip {
+                    provider.without_migrations()
+                } else {
+                    provider
+                });
+            })
+            .with_migrations(support::migrations())
+            .create();
+        app.command("migrate --force --no-interaction")
+            .await
+            .assert_successful();
+        app.scope(async || {
+            let connection = db::connection("sqlite")?;
+            assert_eq!(connection.schema().has_table("media").await?, !skip);
+            assert_eq!(
+                connection.schema().has_table("temporary_uploads").await?,
+                !skip
+            );
+            assert!(connection.schema().has_table("articles").await?);
+            let _library = app.resolve::<MediaLibrary>().await;
+            Ok::<_, laravel::Error>(())
+        })
+        .await?;
+        app.get("/vendor/media-library/uploads.js")
+            .await
+            .assert_ok();
+    }
+    Ok(())
+}
+
 #[laravel::test(app = crate::application)]
 async fn deleting_missing_media_returns_its_not_found_error(
     _app: Application,
