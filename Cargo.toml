@@ -48,7 +48,7 @@ tempfile = "3"
 url = "2.5.9"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 zip = { version = "9.8", default-features = false, features = ["deflate"] }
-aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client", "rustls"], optional = true }
+aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 
 [dev-dependencies]
 laravel = { package = "laravel-rust", version = ">=0.1.0, <1.0", default-features = false, features = ["database-sqlite"] }
