@@ -36,6 +36,10 @@ cargo add spatie-laravel-medialibrary
 
 Register `service_provider()` in your application's `with_providers` callback and run `migrate`. Select a Laravel database driver in the application. The provider embeds the browser assets at `/vendor/media-library/`; override individual files in `public/vendor/media-library/`. See [installation](https://spatie.be/docs/laravel-medialibrary-rust/v1/installation-setup) for configuration and service overrides.
 
+Already have a media table and files written by PHP's `spatie/laravel-medialibrary` v11? Select `library.use_php_media_model::<PhpMediaRecord>()?` to share that table and storage with PHP. It reads and writes PHP columns, ID-based paths, conversion flags, responsive image metadata and custom properties without adding a revision column. See [installation](docs/installation-setup.md#existing-media-tables) for morph keys, migrations and conversion definitions.
+
+For ACL-based S3 buckets, enable the `s3` feature and register `S3PublicVisibility` on the disks that should use `public-read`. Private disks remain private. See [filesystem behavior](docs/advanced-usage/overriding-the-default-filesystem-behaviour.md#public-s3-uploads).
+
 ## Testing
 
 ```sh

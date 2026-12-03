@@ -1,0 +1,9 @@
+{
+    "require": {
+        "laravel/framework": "^12.0",
+        "spatie/laravel-medialibrary": "11.23.15"
+    },
+    "config": {
+        "allow-plugins": false
+    }
+}

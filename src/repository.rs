@@ -30,7 +30,13 @@ impl MediaModel for MediaRecord {
     }
 }
 
-pub(crate) trait Repository: Send + Sync {
+/// Persistence for media. Implementations must use the default transaction connection.
+/// `update` returns one on success and zero for a missing or conflicting row.
+pub trait Repository: Send + Sync {
+    /// PHP rows derive paths from the current path generator and conversion definitions.
+    fn uses_php_paths(&self) -> bool {
+        false
+    }
     fn find(&self, id: i64) -> BoxFuture<'_, Result<Option<Media>>>;
     fn get<'a>(
         &'a self,

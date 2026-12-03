@@ -268,7 +268,12 @@ impl MediaLibrary {
                 "data:image/png;base64,",
                 "data:image/webp;base64,",
             ]
-            .iter()
+            .into_iter()
+            .chain(
+                self.repository
+                    .uses_php_paths()
+                    .then_some("data:image/svg+xml;base64,"),
+            )
             .any(|prefix| {
                 placeholder.strip_prefix(prefix).is_some_and(|data| {
                     data.bytes()
@@ -277,7 +282,7 @@ impl MediaLibrary {
             });
             if !valid {
                 return Err(Error::Invalid(
-                    "placeholder must be a base64 raster data URI".into(),
+                    "placeholder must be a base64 image data URI".into(),
                 ));
             }
             if let Some(image) = media

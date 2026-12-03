@@ -38,6 +38,11 @@ library.use_media_model::<AssetMedia>()?;
 - Models use the application's default database connection and an `i64` media key so package transactions remain atomic. Owner keys can still be integer, string or UUID.
 - Inserts run native creating hooks. Revision-checked updates and deletes use native bulk queries, which do not run per-row updating/deleting hooks. Listen to package events for those operations. Changing extra columns is the application's responsibility.
 
+## PHP-table models
+
+- When sharing a PHP v11 table, implement `PhpMediaModel` instead of `MediaModel`, and select it with `use_php_media_model::<YourMedia>()`. Its typed constants map each PHP column, including nullable timestamps and JSON fields; its `OwnerKey` and `owner_key` select integer or string owner keys. `media_query` can apply your model's scopes and table mapping. Serialize the model's media columns using PHP's column names. See the public `PhpMediaRecord` implementation for the full mapping.
+- PHP-layout inserts use native creating hooks; additional required columns must have defaults or be set by those hooks. Updates only touch package-owned mutable columns and do not overwrite extra columns. Like the snapshot repository, bulk updates/deletes do not invoke native per-row hooks. Implement the public `Repository` trait and call `library.repository(...)` when your application needs a different lifecycle or persistence policy. Return `true` from `uses_php_paths` to derive PHP paths through the library's current strategies.
+
 ## Serializable projections
 
 - Embed `Media` in a serializable type when you need a data projection rather than another ORM model:

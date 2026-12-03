@@ -38,6 +38,7 @@ impl PathGenerator for UuidPaths {
 - Construct and register the generator when setting up the library. Pass application dependencies through its fields.
 - Use `DefaultPathGenerator { prefix: "media".into() }` for a shared prefix without a custom generator.
 - Changing the generator does not move existing files. Their saved paths remain in use.
+- PHP-table models derive paths from the current strategy instead of persisting them. Originals have no UUID subdirectory and conversions have no attempt UUID. Use the PHP application's prefix and custom generator on both sides; changing it requires moving the existing files. See [existing media tables](../installation-setup.md#existing-media-tables).
 
 ## Are you a visual learner?
 

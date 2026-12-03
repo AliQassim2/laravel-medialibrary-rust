@@ -4,6 +4,13 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 
 ## Unreleased
 
+## 0.1.4
+
+- Share existing PHP medialibrary v11 tables and storage through overridable PHP-column models and repositories, including integer/string morph keys and nullable legacy fields.
+- Read and write PHP original/conversion paths, boolean conversion flags, responsive filenames and SVG placeholders, nested custom properties and persisted manipulation overrides. Preserve extra application columns and unsupported stored manipulations.
+- Add opt-in `s3` support for public-read object ACLs on selected disks, including originals, conversions, responsive images and renamed files.
+- Exercise the actual PHP package and Rust against the same database/files in Linux CI, and verify anonymous public/private access against an S3 emulator.
+
 ## 0.1.3
 
 - Add `service_provider().without_migrations()` through Package Tools 0.1.5. Keep commands, assets and services while leaving all bundled schema changes to the application; auto-registration remains enabled by default.

@@ -15,6 +15,7 @@ impl<'a> FileAdder<'a> {
             name: None,
             custom_properties: json!({}),
             manipulations: BTreeMap::new(),
+            php_manipulations: None,
             source: None,
             disk_source: None,
             preserve: false,
@@ -134,7 +135,13 @@ impl<'a> FileAdder<'a> {
             created_at: timestamp,
             updated_at: timestamp,
         };
-        let result = db::transaction(async |_| {
+        if let Some(manipulations) = self.php_manipulations {
+            media
+                .attributes
+                .insert("_php_manipulations".into(), manipulations);
+        }
+        // Nested uploads and moves must not embed the ingestion transaction on their stack.
+        let result = Box::pin(db::transaction(async |_| {
             let existing = library.get_media(&media.owner, collection).await?;
             if self.order.is_none() {
                 media.order_column = existing
@@ -146,6 +153,15 @@ impl<'a> FileAdder<'a> {
                     .ok_or_else(|| Error::Invalid("order overflow".into()))?;
             }
             media.id = library.repository.insert(&media).await?;
+            if library.repository.uses_php_paths() {
+                media = library
+                    .repository
+                    .find(media.id)
+                    .await?
+                    .ok_or(Error::NotFound(media.id))?;
+                validate_file_name(&media.file_name)?;
+                library.validate_extension(&media.file_name)?;
+            }
             // UUID keys don't depend on a rolled-back sequence value being reused.
             // A move keeps its public UUID but must not overwrite the source's storage key.
             let storage_key = if self.uuid.is_some() {
@@ -153,12 +169,20 @@ impl<'a> FileAdder<'a> {
             } else {
                 media.uuid
             };
-            media.original_path = format!(
-                "{}/{}/{}",
-                library.path_generator.directory(&media),
-                storage_key,
-                media.file_name
-            );
+            media.original_path = if library.repository.uses_php_paths() {
+                format!(
+                    "{}/{}",
+                    library.path_generator.directory(&media),
+                    media.file_name
+                )
+            } else {
+                format!(
+                    "{}/{}/{}",
+                    library.path_generator.directory(&media),
+                    storage_key,
+                    media.file_name
+                )
+            };
             validate_path(&media.original_path)?;
             let disk = storage::disk(&media.disk)?;
             match &mut self.input {
@@ -176,6 +200,9 @@ impl<'a> FileAdder<'a> {
                     .await?
                 }
             }
+            library
+                .apply_visibility(&media.disk, &media.original_path)
+                .await?;
             if library.repository.update(&media, 0).await? != 1 {
                 return Err(Error::Conflict(media.id).into());
             }
@@ -207,7 +234,7 @@ impl<'a> FileAdder<'a> {
                 .await?;
             }
             Ok(())
-        })
+        }))
         .await;
         if let Err(error) = result {
             // AfterCommitError means the row is durable; never delete its original.

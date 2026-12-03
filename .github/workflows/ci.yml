@@ -47,6 +47,30 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked --all-targets --all-features
+      - uses: shivammathur/setup-php@v2
+        if: runner.os == 'Linux'
+        with:
+          php-version: '8.4'
+          extensions: gd, pdo_sqlite, mbstring, dom
+          coverage: none
+      - name: Test real PHP and Rust interoperability
+        if: runner.os == 'Linux'
+        run: |
+          composer install --working-dir=tests/php --no-interaction --prefer-dist
+          cargo test --locked --all-features --test php_interop -- --include-ignored --nocapture
+      - name: Test public and private S3 visibility
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/moto"
+          "$RUNNER_TEMP/moto/bin/pip" install 'moto[server]==5.1.21'
+          "$RUNNER_TEMP/moto/bin/moto_server" -H 127.0.0.1 -p 5000 > "$RUNNER_TEMP/moto.log" 2>&1 &
+          moto_pid=$!
+          trap 'kill "$moto_pid"' EXIT
+          for attempt in {1..30}; do
+            if curl --silent --fail http://127.0.0.1:5000 > /dev/null; then break; fi
+            sleep 1
+          done
+          MEDIA_S3_ENDPOINT=http://127.0.0.1:5000 cargo test --locked --all-features --test s3_visibility -- --ignored --nocapture
       - run: cargo test --locked --doc --all-features
       - run: cargo doc --locked --no-deps --all-features --features laravel/database-sqlite
       - name: Check documentation
