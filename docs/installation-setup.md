@@ -9,7 +9,7 @@ weight: 4
 ```toml
 [dependencies]
 laravel = { package = "laravel-rust", version = ">=0.1.0, <1.0", features = ["database-sqlite"] }
-spatie-laravel-medialibrary = "0.1.2"
+spatie-laravel-medialibrary = "0.1.3"
 ```
 
 - The package enables Laravel's backend-neutral `database` feature. Select `database-sqlite`, `database-postgres` or `database-mysql` on your application's Laravel dependency; SQLite above is an example, not a package requirement.
@@ -35,6 +35,8 @@ let app = Application::configure()
 
 - Run the application's `migrate --force` command before ingestion. The package creates `media` and `temporary_uploads`.
 - Migrations ship in the crate and run alongside application migrations. The package build script watches the migration directory, including file additions, edits and renames; consuming applications do not copy package migrations.
+- When the application owns the schema, register `service_provider().without_migrations()`. This skips all bundled migrations, including future additions, while keeping commands, assets and services. Auto-registration remains enabled by default.
+- The application must supply any missing tables and columns. An existing PHP `media` table does not imply that `temporary_uploads` exists. Opting out does not validate or upgrade the schema; unlike PHP, Rust does not publish migration files into the application.
 - Install the framework's `jobs` and `failed_jobs` migrations when using its database queue. See the [tested application migrations](https://github.com/spatie/laravel-medialibrary-rust/tree/main/tests/support/migrations).
 - Call async I/O methods within an HTTP handler, console command, job or `app.scope(async || { ... }).await`:
 

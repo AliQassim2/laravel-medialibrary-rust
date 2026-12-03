@@ -13,7 +13,6 @@ use crate::{
     storage::{validate_file_name, validate_path},
 };
 use laravel::container::Inject;
-use laravel::foundation::ServiceProvider;
 use laravel::{db, storage};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -34,7 +33,8 @@ mod records;
 pub use maintenance::{MaintenanceReport, Selection};
 
 /// Register media defaults, embedded migrations and assets, maintenance commands and the library.
-pub fn service_provider() -> impl ServiceProvider {
+/// Call `.without_migrations()` when the application owns the schema.
+pub fn service_provider() -> Package {
     Package::new("media-library")
         .config(|config, env| {
             config.set(Config::from_env(env));

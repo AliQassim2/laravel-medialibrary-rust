@@ -4,6 +4,11 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 
 ## Unreleased
 
+## 0.1.3
+
+- Add `service_provider().without_migrations()` through Package Tools 0.1.5. Keep commands, assets and services while leaving all bundled schema changes to the application; auto-registration remains enabled by default.
+- Document existing schemas and missing auxiliary tables such as `temporary_uploads`. Thanks to MElkmeshi for reporting the collision and contributing the regression scenario in #20.
+
 ## 0.1.2
 
 - Serve embedded browser assets through Laravel's native asset routing, with hash-versioned URLs and application overrides in `public/vendor/media-library/`.
