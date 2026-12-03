@@ -16,9 +16,11 @@ weight: 8
 
 - Keys reject traversal, absolute paths, backslashes, colons and control characters. Filename strategies cannot return directories.
 - Persisted paths continue to work after changing strategies. Originals include a UUID below the generated directory; derivative attempts have unique keys so rollback ID reuse and stale workers cannot overwrite another file.
+- The [PHP-table layout](installation-setup.md#existing-media-tables) derives paths instead and uses stable filenames. It deliberately gives up snapshot revision checks and attempt-unique keys to share data with PHP. Serialize competing writers when replacing these files; changing strategies does not move them automatically. PHP-layout moves create new rows and UUIDs, matching PHP's copy-then-delete operation.
 - URLs and temporary URLs come from the configured disk. Local/private disks may not support signed URLs. Enable the framework's S3 feature and configure its backend for S3; cloud service behavior is not qualified by these tests.
 - The HTTP downloader verifies TLS, uses a 30-second timeout, accepts only HTTP(S) without credentials, and caps bytes. It does not enforce an SSRF allowlist. Supply an application downloader for untrusted URLs.
 - HTML output escapes values and rejects event handlers, reserved attributes and inline styles. Placeholder URIs must be base64 raster images. ZIP paths reject traversal.
+- PHP-layout HTML output also accepts PHP's base64 SVG placeholder as an image source; it never inserts the SVG as inline markup.
 
 <a id="transactions-and-retries"></a>
 

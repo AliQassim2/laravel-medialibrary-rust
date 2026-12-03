@@ -52,6 +52,26 @@ pub trait FileNamer: Send + Sync {
     fn download_file_name(&self, media: &Media) -> String {
         media.file_name.clone()
     }
+    /// PHP stores dimensions and the conversion name in responsive filenames.
+    fn php_responsive_file_name(
+        &self,
+        media: &Media,
+        conversion: &str,
+        width: u32,
+        height: u32,
+        extension: &str,
+    ) -> String {
+        let stem = std::path::Path::new(&media.file_name)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy();
+        let conversion = if conversion.is_empty() {
+            "media_library_original"
+        } else {
+            conversion
+        };
+        format!("{stem}___{conversion}_{width}_{height}.{extension}")
+    }
 }
 pub struct DefaultFileNamer;
 impl FileNamer for DefaultFileNamer {
@@ -66,6 +86,56 @@ impl FileNamer for DefaultFileNamer {
 
 pub trait FileRemover: Send + Sync {
     fn remove<'a>(&'a self, media: &'a Media) -> BoxFuture<'a, Result<()>>;
+}
+
+/// Apply per-object visibility after a successful write or copy, before publishing its row.
+pub trait UploadVisibility: Send + Sync {
+    fn apply<'a>(&'a self, disk: &'a str, path: &'a str) -> BoxFuture<'a, Result<()>>;
+}
+
+/// Opt selected S3 disks into public-read object ACLs. Other disks remain unchanged.
+#[cfg(feature = "s3")]
+#[derive(Default)]
+pub struct S3PublicVisibility {
+    disks: std::collections::BTreeMap<String, (aws_sdk_s3::Client, String)>,
+}
+
+#[cfg(feature = "s3")]
+impl S3PublicVisibility {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Use the same bucket, endpoint and credentials as the Laravel storage disk.
+    pub fn disk(
+        mut self,
+        name: impl Into<String>,
+        client: aws_sdk_s3::Client,
+        bucket: impl Into<String>,
+    ) -> Self {
+        self.disks.insert(name.into(), (client, bucket.into()));
+        self
+    }
+}
+
+#[cfg(feature = "s3")]
+impl UploadVisibility for S3PublicVisibility {
+    fn apply<'a>(&'a self, disk: &'a str, path: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if let Some((client, bucket)) = self.disks.get(disk) {
+                client
+                    .put_object_acl()
+                    .bucket(bucket)
+                    .key(path)
+                    .acl(aws_sdk_s3::types::ObjectCannedAcl::PublicRead)
+                    .send()
+                    .await
+                    .map_err(|error| {
+                        Error::Invalid(format!("setting S3 public visibility failed: {error}"))
+                    })?;
+            }
+            Ok(())
+        })
+    }
 }
 
 pub struct ExactFileRemover;

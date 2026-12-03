@@ -13,10 +13,13 @@ mod jobs;
 mod library;
 mod media;
 mod native;
+mod php;
 mod repository;
 mod storage;
 pub mod uploads;
 
+#[cfg(feature = "s3")]
+pub use aws_sdk_s3;
 pub use collection::{Collection, FileInfo};
 pub use config::Config;
 pub use conversion::{
@@ -33,8 +36,11 @@ pub use library::{
 };
 pub use media::{Download, Media, MediaRecord, ModelKey, ModelRef, ResponsiveImage};
 pub use native::NativeProcessor;
-pub use repository::MediaModel;
+pub use php::{PhpMediaModel, PhpMediaRecord, PhpStringMediaRecord};
+pub use repository::{MediaModel, Repository};
+#[cfg(feature = "s3")]
+pub use storage::S3PublicVisibility;
 pub use storage::{
     DefaultFileNamer, DefaultPathGenerator, Downloader, ExactFileRemover, FileNamer, FileRemover,
-    HttpDownloader, PathGenerator, UrlGenerator,
+    HttpDownloader, PathGenerator, UploadVisibility, UrlGenerator,
 };

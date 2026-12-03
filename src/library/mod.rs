@@ -83,6 +83,7 @@ pub struct MediaLibrary {
     downloader: Arc<dyn Downloader>,
     width_calculator: Arc<dyn WidthCalculator>,
     placeholder: Arc<dyn TinyPlaceholderGenerator>,
+    visibility: Option<Arc<dyn crate::UploadVisibility>>,
 }
 impl Default for MediaLibrary {
     fn default() -> Self {
@@ -102,12 +103,101 @@ impl Default for MediaLibrary {
             downloader: Arc::new(HttpDownloader::default()),
             width_calculator: Arc::new(FileSizeOptimizedWidthCalculator),
             placeholder: Arc::new(BlurredPlaceholder),
+            visibility: None,
         }
     }
 }
 impl MediaLibrary {
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Apply visibility to original, conversion, responsive and renamed files.
+    pub fn upload_visibility(
+        &mut self,
+        visibility: impl crate::UploadVisibility + 'static,
+    ) -> &mut Self {
+        self.visibility = Some(Arc::new(visibility));
+        self
+    }
+    async fn apply_visibility(&self, disk: &str, path: &str) -> Result<()> {
+        if let Some(visibility) = &self.visibility {
+            visibility.apply(disk, path).await?;
+        }
+        Ok(())
+    }
+    /// Use an existing PHP v11 table. This does not register or run migrations.
+    pub fn use_php_media_model<M: crate::PhpMediaModel>(&mut self) -> Result<&mut Self> {
+        if M::META.connection.is_some() {
+            return Err(Error::Invalid(
+                "media models must use the default transaction connection".into(),
+            ));
+        }
+        self.repository = Arc::new(crate::php::PhpRepository::<M> {
+            model: std::marker::PhantomData,
+        });
+        Ok(self)
+    }
+    /// Replace persistence for custom schemas or model lifecycles.
+    pub fn repository(&mut self, repository: impl Repository + 'static) -> &mut Self {
+        self.repository = Arc::new(repository);
+        self
+    }
+
+    fn hydrate(&self, mut media: Media) -> Media {
+        if !self.repository.uses_php_paths() {
+            return media;
+        }
+        media.original_path = format!(
+            "{}/{}",
+            self.path_generator.directory(&media),
+            media.file_name
+        );
+        let definitions = self.conversions_for(&media);
+        let paths = media
+            .generated_conversions
+            .keys()
+            .map(|name| {
+                let conversion = definitions
+                    .iter()
+                    .find(|conversion| conversion.name == *name);
+                let extension = match conversion {
+                    Some(conversion) if conversion.keep_original_format => media
+                        .file_name
+                        .rsplit_once('.')
+                        .map(|(_, extension)| extension)
+                        .unwrap_or("jpg"),
+                    Some(conversion) => conversion.format.extension(),
+                    None => "jpg",
+                };
+                (
+                    name.clone(),
+                    format!(
+                        "{}/{}",
+                        self.path_generator.conversions_directory(&media),
+                        self.file_namer
+                            .conversion_file_name(&media, name, extension)
+                    ),
+                )
+            })
+            .collect();
+        media.generated_conversions = paths;
+        let directory = self.path_generator.responsive_directory(&media);
+        for images in media.responsive_images.values_mut() {
+            for image in images {
+                image.path = format!("{directory}/{}", image.path);
+            }
+        }
+        media
+    }
+
+    async fn media_page(&self, after: i64) -> Result<Vec<Media>> {
+        Ok(self
+            .repository
+            .page(after)
+            .await?
+            .into_iter()
+            .map(|media| self.hydrate(media))
+            .collect())
     }
     /// Construct from the final application section, including provider environment defaults.
     pub fn from_config(config: &laravel::config::Config) -> Self {
@@ -230,6 +320,7 @@ pub struct FileAdder<'a> {
     name: Option<String>,
     custom_properties: Value,
     manipulations: BTreeMap<String, Vec<crate::Manipulation>>,
+    php_manipulations: Option<Value>,
     source: Option<PathBuf>,
     disk_source: Option<(String, String)>,
     preserve: bool,

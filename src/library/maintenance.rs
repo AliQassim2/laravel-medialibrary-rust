@@ -51,7 +51,7 @@ impl MediaLibrary {
         let mut report = MaintenanceReport::default();
         let mut after = 0;
         loop {
-            let rows = self.repository.page(after).await?;
+            let rows = self.media_page(after).await?;
             if rows.is_empty() {
                 break;
             }
@@ -114,7 +114,7 @@ impl MediaLibrary {
         let mut processed = 0;
         let mut after = 0;
         loop {
-            let rows = self.repository.page(after).await?;
+            let rows = self.media_page(after).await?;
             if rows.is_empty() {
                 break;
             }
@@ -142,7 +142,7 @@ impl MediaLibrary {
         let mut referenced = BTreeSet::new();
         let mut after = 0;
         loop {
-            let rows = self.repository.page(after).await?;
+            let rows = self.media_page(after).await?;
             if rows.is_empty() {
                 break;
             }
@@ -243,7 +243,7 @@ impl Regenerate {
         let mut after = 0;
         let mut count = 0;
         loop {
-            let rows = library.repository.page(after).await?;
+            let rows = library.media_page(after).await?;
             if rows.is_empty() {
                 break;
             }

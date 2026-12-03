@@ -38,3 +38,4 @@ impl FileNamer for ConversionNames {
 
 - Override `responsive_file_name(&self, media: &Media, conversion: &str, width: u32, height: u32)` to change these basenames. `conversion` is empty for original responsive images.
 - Use a [path generator](using-a-custom-directory-structure.md) to change their directory.
+- PHP-table models use `{stem}___{conversion}_{width}_{height}.{extension}`, with `media_library_original` for an empty conversion, retaining the base image's format. Override `php_responsive_file_name` to mirror a custom PHP namer, retaining the `___{conversion}_{width}_{height}` suffix PHP parses. PHP-layout `rename_media` renames originals and conversions together; responsive filenames remain in their stored metadata.

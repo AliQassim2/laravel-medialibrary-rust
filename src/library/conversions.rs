@@ -137,7 +137,14 @@ impl MediaLibrary {
                 _ => crate::OutputFormat::Jpeg,
             };
         }
-        let mut manipulations = media.manipulations.get("*").cloned().unwrap_or_default();
+        let mut manipulations = crate::php::conversion_manipulations(&media, &conversion.name)?;
+        // PHP's persisted operations override the same operations in conversion definitions.
+        conversion.manipulations.retain(|defined| {
+            !manipulations
+                .iter()
+                .any(|stored| std::mem::discriminant(defined) == std::mem::discriminant(stored))
+        });
+        manipulations.extend(media.manipulations.get("*").cloned().unwrap_or_default());
         manipulations.extend(
             media
                 .manipulations
@@ -179,21 +186,34 @@ impl MediaLibrary {
         );
         validate_file_name(&name)?;
         // Each attempt writes a new key, so a stale worker cannot overwrite a newer conversion.
-        let path = format!(
-            "{}/{}/{}",
-            self.path_generator.conversions_directory(&media),
-            uuid::Uuid::new_v4(),
-            name
-        );
+        let path = if self.repository.uses_php_paths() {
+            format!(
+                "{}/{}",
+                self.path_generator.conversions_directory(&media),
+                name
+            )
+        } else {
+            format!(
+                "{}/{}/{}",
+                self.path_generator.conversions_directory(&media),
+                uuid::Uuid::new_v4(),
+                name
+            )
+        };
         validate_path(&path)?;
         storage::disk(&media.conversions_disk)?
             .put(&path, bytes)
+            .await?;
+        self.apply_visibility(&media.conversions_disk, &path)
             .await?;
         let previous = media
             .generated_conversions
             .insert(conversion.name.clone(), path.clone());
         let mut next = media.clone();
-        let mut obsolete: Vec<_> = previous.into_iter().collect();
+        let mut obsolete: Vec<_> = previous
+            .into_iter()
+            .filter(|previous| previous != &path)
+            .collect();
         if !conversion.responsive {
             obsolete.extend(
                 next.responsive_images
@@ -235,6 +255,19 @@ impl MediaLibrary {
             .into_dimensions()?;
         crate::conversion::dimensions(width, height)?;
         let mut generated = Vec::new();
+        let format = if self.repository.uses_php_paths() {
+            match download.content_type.as_str() {
+                "image/png" => crate::OutputFormat::Png,
+                "image/webp" => crate::OutputFormat::Webp,
+                "image/gif" => crate::OutputFormat::Gif,
+                "image/avif" => crate::OutputFormat::Avif,
+                "image/tiff" => crate::OutputFormat::Tiff,
+                "image/bmp" => crate::OutputFormat::Bmp,
+                _ => crate::OutputFormat::Jpeg,
+            }
+        } else {
+            crate::OutputFormat::Jpeg
+        };
         for target in self
             .width_calculator
             .widths(bytes.len() as u64, width, height)
@@ -246,7 +279,7 @@ impl MediaLibrary {
             }
             let options = Conversion::new("responsive")
                 .width(target)
-                .format(crate::OutputFormat::Jpeg)
+                .format(format)
                 .non_queued()
                 .non_optimized();
             let output = self
@@ -255,18 +288,36 @@ impl MediaLibrary {
             let (_, height) = image::ImageReader::new(std::io::Cursor::new(&output))
                 .with_guessed_format()?
                 .into_dimensions()?;
-            let name = self
-                .file_namer
-                .responsive_file_name(&media, conversion, target, height);
+            let name = if self.repository.uses_php_paths() {
+                self.file_namer.php_responsive_file_name(
+                    &media,
+                    conversion,
+                    target,
+                    height,
+                    format.extension(),
+                )
+            } else {
+                self.file_namer
+                    .responsive_file_name(&media, conversion, target, height)
+            };
             validate_file_name(&name)?;
-            let path = format!(
-                "{}/{}/{name}",
-                self.path_generator.responsive_directory(&media),
-                uuid::Uuid::new_v4()
-            );
+            let path = if self.repository.uses_php_paths() {
+                format!(
+                    "{}/{name}",
+                    self.path_generator.responsive_directory(&media)
+                )
+            } else {
+                format!(
+                    "{}/{}/{name}",
+                    self.path_generator.responsive_directory(&media),
+                    uuid::Uuid::new_v4()
+                )
+            };
             validate_path(&path)?;
             storage::disk(&media.conversions_disk)?
                 .put(&path, output)
+                .await?;
+            self.apply_visibility(&media.conversions_disk, &path)
                 .await?;
             generated.push(ResponsiveImage {
                 path,
@@ -279,9 +330,25 @@ impl MediaLibrary {
             .insert(conversion.into(), generated)
             .unwrap_or_default();
         if self.config.tiny_placeholders {
-            media
-                .placeholders
-                .insert(conversion.into(), self.placeholder.generate(&bytes)?);
+            let mut placeholder = self.placeholder.generate(&bytes)?;
+            if self.repository.uses_php_paths()
+                && !placeholder.starts_with("data:image/svg+xml;base64,")
+            {
+                use base64::Engine;
+                let source = placeholder
+                    .replace('&', "&amp;")
+                    .replace('"', "&quot;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;");
+                let svg = format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 {width} {height}\"><image width=\"{width}\" height=\"{height}\" xlink:href=\"{source}\"/></svg>"
+                );
+                placeholder = format!(
+                    "data:image/svg+xml;base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(svg)
+                );
+            }
+            media.placeholders.insert(conversion.into(), placeholder);
         } else {
             media.placeholders.remove(conversion);
         }
@@ -291,9 +358,19 @@ impl MediaLibrary {
         if self.repository.update(&media, revision).await? != 1 {
             return Err(Error::Conflict(id));
         }
+        let retained: BTreeSet<_> = media
+            .responsive_images
+            .values()
+            .flatten()
+            .map(|image| image.path.clone())
+            .collect();
         self.delete_derivatives_after_commit(
             &media.conversions_disk,
-            previous.into_iter().map(|image| image.path).collect(),
+            previous
+                .into_iter()
+                .map(|image| image.path)
+                .filter(|path| !retained.contains(path))
+                .collect(),
         )
         .await?;
         self.event("media.responsive_images_generated", &media)

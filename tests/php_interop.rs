@@ -1,0 +1,423 @@
+mod support;
+
+use laravel::{
+    Application,
+    config::{database::ConnectionConfig, filesystems::LocalDisk},
+    db,
+    model::{Column, Draft, Hooks, model},
+    time::Timestamp,
+};
+use serde_json::{Value, json};
+use spatie_medialibrary::*;
+use std::{path::Path, process::Command};
+
+#[model(table = "custom_media", hooks)]
+pub struct CustomPhpMedia {
+    pub id: i64,
+    pub model_type: String,
+    pub model_id: i64,
+    pub uuid: Option<String>,
+    pub collection_name: String,
+    pub name: String,
+    pub file_name: String,
+    pub mime_type: Option<String>,
+    pub disk: String,
+    pub conversions_disk: Option<String>,
+    pub size: i64,
+    pub manipulations: Value,
+    pub custom_properties: Value,
+    pub generated_conversions: Value,
+    pub responsive_images: Value,
+    pub order_column: Option<i64>,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
+    pub credit: String,
+}
+
+impl Hooks for CustomPhpMedia {
+    async fn creating(draft: &mut Draft<Self>) -> laravel::Result<()> {
+        draft.set(Self::credit, "Custom PHP model hook".to_owned());
+        draft.set(Self::file_name, "hook.png".to_owned());
+        Ok(())
+    }
+}
+
+impl PhpMediaModel for CustomPhpMedia {
+    type OwnerKey = i64;
+    fn owner_key(key: &ModelKey) -> Result<i64> {
+        match key {
+            ModelKey::Integer(key) => Ok(*key),
+            _ => Err(Error::Invalid("integer owner required".into())),
+        }
+    }
+    fn media_query() -> db::Builder<Self> {
+        Self::query()
+    }
+    const MODEL_TYPE: Column<Self, String> = Self::model_type;
+    const MODEL_ID: Column<Self, i64> = Self::model_id;
+    const UUID: Column<Self, Option<String>> = Self::uuid;
+    const COLLECTION: Column<Self, String> = Self::collection_name;
+    const NAME: Column<Self, String> = Self::name;
+    const FILE_NAME: Column<Self, String> = Self::file_name;
+    const MIME_TYPE: Column<Self, Option<String>> = Self::mime_type;
+    const DISK: Column<Self, String> = Self::disk;
+    const CONVERSIONS_DISK: Column<Self, Option<String>> = Self::conversions_disk;
+    const SIZE: Column<Self, i64> = Self::size;
+    const MANIPULATIONS: Column<Self, Value> = Self::manipulations;
+    const CUSTOM_PROPERTIES: Column<Self, Value> = Self::custom_properties;
+    const GENERATED_CONVERSIONS: Column<Self, Value> = Self::generated_conversions;
+    const RESPONSIVE_IMAGES: Column<Self, Value> = Self::responsive_images;
+    const ORDER: Column<Self, Option<i64>> = Self::order_column;
+    const CREATED_AT: Column<Self, Option<Timestamp>> = Self::created_at;
+    const UPDATED_AT: Column<Self, Option<Timestamp>> = Self::updated_at;
+}
+
+fn php(operation: &str, root: &Path) {
+    let output = Command::new("php")
+        .arg("tests/php/roundtrip.php")
+        .arg(operation)
+        .arg(root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    print!("{}", String::from_utf8_lossy(&output.stdout));
+}
+
+fn copy_fixture(source: &Path, destination: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(destination)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            copy_fixture(&entry.path(), &destination.join(entry.file_name()))?;
+        } else {
+            std::fs::copy(entry.path(), destination.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+fn app(root: &Path, library: MediaLibrary) -> Application {
+    let root = root.to_owned();
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(move |config, _| {
+            config.database.add_connection(
+                "sqlite",
+                ConnectionConfig::new(format!(
+                    "sqlite://{}?mode=rwc",
+                    root.join("database.sqlite").display()
+                )),
+            );
+            config.database.default = "sqlite".into();
+            config.filesystems.add_disk(
+                "public",
+                LocalDisk::new(root.join("originals"))
+                    .mount("/media")
+                    .public(),
+            );
+            config.filesystems.add_disk(
+                "conversions",
+                LocalDisk::new(root.join("derivatives"))
+                    .mount("/derivatives")
+                    .public(),
+            );
+        })
+        .with_services(move |services| {
+            services.instance(library);
+        })
+        .create()
+}
+
+fn library() -> MediaLibrary {
+    let mut library = MediaLibrary::new();
+    library.use_php_media_model::<PhpMediaRecord>().unwrap();
+    library.config.conversions_disk = Some("conversions".into());
+    library.config.responsive_images_scheduling = Scheduling::Immediate;
+    library.config.tiny_placeholders = false;
+    library.register_conversion(
+        "article",
+        Conversion::new("thumb")
+            .width(24)
+            .format(OutputFormat::Png)
+            .non_queued()
+            .non_optimized(),
+    );
+    library.register_conversion(
+        "article",
+        Conversion::new("stored")
+            .width(30)
+            .format(OutputFormat::Png)
+            .non_queued()
+            .non_optimized(),
+    );
+    library
+}
+
+#[laravel::test]
+async fn php_v11_rows_and_files_can_be_read_updated_and_written_by_rust() -> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;
+    let library = library();
+    let app = app(root.path(), library.clone());
+    app.scope(async || {
+        let expected: Value =
+            serde_json::from_slice(&std::fs::read(root.path().join("expected.json"))?)?;
+        let owner = ModelRef::new("article", 7_i64);
+        let mut media = library.get_first_media(&owner, "photos").await?.unwrap();
+        assert_eq!(media.original_path, expected["original"]);
+        assert_eq!(library.get_path(&media, "thumb")?.1, expected["conversion"]);
+        assert!(!media.has_generated_conversion("pending"));
+        assert_eq!(
+            media.get_custom_property("flags"),
+            Some(&json!([true, false]))
+        );
+        assert_eq!(
+            media.get_custom_property("caption.en"),
+            Some(&json!("Written by PHP"))
+        );
+        assert_eq!(
+            library.download(&media, "").await?.bytes,
+            std::fs::read(root.path().join("originals/1/source.png"))?
+        );
+        assert_eq!(
+            image::load_from_memory(&library.download(&media, "thumb").await?.bytes)?.width(),
+            24
+        );
+        assert!(
+            library
+                .get_url(&media, "thumb")
+                .await?
+                .ends_with("/derivatives/1/conversions/source-thumb.png")
+        );
+        assert!(
+            library
+                .srcset(&media, "")
+                .await?
+                .contains("source___media_library_original_96_32.png 96w")
+        );
+        assert!(library.responsive_images_exist(&media, "").await?);
+        assert!(
+            library
+                .img(&media, "", &[])
+                .await?
+                .contains("data:image/svg+xml;base64,")
+        );
+        library.regenerate(media.id, &["stored"], false).await?;
+        let stored = image::load_from_memory(
+            &library
+                .download(&library.find(media.id).await?, "stored")
+                .await?
+                .bytes,
+        )?
+        .to_rgb8();
+        assert_eq!(stored.width(), 12);
+        assert!(
+            stored
+                .pixels()
+                .all(|pixel| pixel[0] == pixel[1] && pixel[1] == pixel[2])
+        );
+        media.set_custom_property("caption.en", json!("Updated by Rust"))?;
+        library.save(&mut media).await?;
+        let row = PhpMediaRecord::find(media.id).await?.unwrap();
+        assert_eq!(row.model_id, 7);
+        assert_eq!(row.generated_conversions["thumb"], json!(true));
+        assert_eq!(row.generated_conversions["pending"], json!(false));
+        assert_eq!(
+            row.manipulations["pending"]["customOperation"],
+            json!(["untouched"])
+        );
+        assert_eq!(row.custom_properties["rating"], json!(4.5));
+        assert!(
+            row.responsive_images["media_library_original"]["base64svg"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/svg+xml;base64,")
+        );
+        let written = library
+            .add_media_from_bytes(&owner, "rust.png", support::image())
+            .with_custom_properties(json!({"caption": {"en": "Written by Rust"}}))
+            .with_responsive_images()
+            .to_media_collection("rust", None)
+            .await?;
+        assert_eq!(written.original_path, format!("{}/rust.png", written.id));
+        assert_eq!(
+            library.download(&written, "").await?.bytes,
+            support::image()
+        );
+        assert_eq!(
+            library.download(&written, "thumb").await?.content_type,
+            "image/png"
+        );
+        library.regenerate(written.id, &[], false).await?;
+        assert!(
+            library
+                .conversion_exists(&library.find(written.id).await?, "thumb")
+                .await?
+        );
+        library.generate_responsive_images(written.id, "").await?;
+        assert!(
+            library
+                .responsive_images_exist(&library.find(written.id).await?, "")
+                .await?
+        );
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    Ok(())
+}
+
+#[laravel::test]
+#[ignore = "requires composer install --working-dir=tests/php; executed in Linux CI"]
+async fn running_php_and_rust_share_the_same_database_and_files_in_both_directions()
+-> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    php("generate", root.path());
+    let mut library = library();
+    library.config.tiny_placeholders = true;
+    let app = app(root.path(), library.clone());
+    let id = app
+        .scope(async || {
+            let owner = ModelRef::new("article", 7_i64);
+            let mut media = library.get_first_media(&owner, "photos").await?.unwrap();
+            assert!(library.responsive_images_exist(&media, "").await?);
+            assert_eq!(
+                image::load_from_memory(&library.download(&media, "thumb").await?.bytes)?.width(),
+                24
+            );
+            media.set_custom_property("caption.en", json!("Updated by Rust"))?;
+            library.save(&mut media).await?;
+            let rust = library
+                .add_media_from_stream(&owner, "rust.png", std::io::Cursor::new(support::image()))?
+                .with_custom_properties(json!({"caption": {"en": "Written by Rust"}}))
+                .with_manipulations(
+                    "stored",
+                    vec![Manipulation::Width(11), Manipulation::Grayscale],
+                )
+                .with_responsive_images()
+                .to_media_collection("rust", None)
+                .await?;
+            let renamed = library.rename_media(rust.id, "renamed.png").await?;
+            assert!(library.conversion_exists(&renamed, "thumb").await?);
+            std::fs::write(
+                root.path().join("image.html"),
+                library.img(&renamed, "", &[]).await?,
+            )?;
+            assert!(
+                !root
+                    .path()
+                    .join(format!("originals/{}/rust.png", rust.id))
+                    .exists()
+            );
+            assert!(
+                !root
+                    .path()
+                    .join(format!(
+                        "derivatives/{}/conversions/rust-thumb.png",
+                        rust.id
+                    ))
+                    .exists()
+            );
+            Ok::<_, laravel::Error>(rust.id)
+        })
+        .await?;
+    php("verify", root.path());
+    app.scope(async || {
+        let media = library.find(id).await?;
+        assert_eq!(
+            media.get_custom_property("php_roundtrip"),
+            Some(&json!(true))
+        );
+        assert_eq!(media.file_name, "php-renamed.png");
+        assert_eq!(library.download(&media, "").await?.bytes, support::image());
+        assert!(library.conversion_exists(&media, "thumb").await?);
+        let moved = library
+            .move_media(id, &ModelRef::new("article", 8_i64), "moved", None)
+            .await?;
+        assert_ne!(moved.uuid, media.uuid);
+        assert!(matches!(library.find(id).await, Err(Error::NotFound(_))));
+        assert!(
+            !root
+                .path()
+                .join(format!("originals/{id}/php-renamed.png"))
+                .exists()
+        );
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    php("verify-move", root.path());
+    Ok(())
+}
+
+#[laravel::test]
+async fn nullable_php_columns_and_uuid_owner_keys_work_without_a_revision_column()
+-> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;
+    let mut library = library();
+    library.use_php_media_model::<PhpStringMediaRecord>()?;
+    let app = app(root.path(), library.clone());
+    app.scope(async || {
+        db::query!("DELETE FROM media").statement().await?;
+        db::query!("INSERT INTO media (model_type, model_id, collection_name, name, file_name, disk, size, manipulations, custom_properties, generated_conversions, responsive_images) VALUES ('article', 'a1b2-uuid', 'legacy', 'legacy', 'legacy.txt', 'public', 4, '[]', '[]', '[]', '[]')").statement().await?;
+        let owner = ModelRef::new("article", "a1b2-uuid");
+        let mut media = library.get_first_media(&owner, "legacy").await?.unwrap();
+        assert_eq!(media.conversions_disk, "public");
+        assert!(media.uuid.is_nil());
+        media.set_custom_property("legacy", json!(true))?;
+        library.save(&mut media).await?;
+        assert_eq!(PhpStringMediaRecord::find(media.id).await?.unwrap().custom_properties["legacy"], json!(true));
+        let new = library.add_media_from_bytes(&owner, "text.txt", b"test".to_vec()).to_media_collection("files", None).await?;
+        assert_eq!(PhpStringMediaRecord::find(new.id).await?.unwrap().model_id, "a1b2-uuid");
+        Ok::<_, laravel::Error>(())
+    }).await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn php_model_hooks_extra_columns_and_prefixed_paths_remain_overridable() -> laravel::Result<()>
+{
+    let root = tempfile::tempdir()?;
+    copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;
+    let mut library = library();
+    library.use_php_media_model::<CustomPhpMedia>()?;
+    library.path_generator(DefaultPathGenerator {
+        prefix: "tenant/media".into(),
+    });
+    let app = app(root.path(), library.clone());
+    app.scope(async || {
+        db::query!("ALTER TABLE media RENAME TO custom_media")
+            .statement()
+            .await?;
+        let owner = ModelRef::new("article", 7_i64);
+        let mut media = library
+            .add_media_from_bytes(&owner, "custom.png", support::image())
+            .to_media_collection("custom", None)
+            .await?;
+        assert_eq!(
+            media.original_path,
+            format!("tenant/media/{}/hook.png", media.id)
+        );
+        assert!(
+            root.path()
+                .join("originals")
+                .join(&media.original_path)
+                .exists()
+        );
+        media.set_custom_property("custom", json!(true))?;
+        library.save(&mut media).await?;
+        assert_eq!(
+            CustomPhpMedia::find(media.id).await?.unwrap().credit,
+            "Custom PHP model hook"
+        );
+        assert_eq!(library.download(&media, "").await?.bytes, support::image());
+        assert!(library.conversion_exists(&media, "thumb").await?);
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    Ok(())
+}

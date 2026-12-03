@@ -69,7 +69,7 @@ impl MediaLibrary {
         if let Some(make) = &self.conversion_job {
             return make(id, conversion, false, self.config.clone()).await;
         }
-        self.perform_conversion(id, &conversion).await
+        Box::pin(self.perform_conversion(id, &conversion)).await
     }
     pub(crate) async fn run_responsive(&self, id: i64) -> Result<()> {
         if let Some(make) = &self.responsive_job {

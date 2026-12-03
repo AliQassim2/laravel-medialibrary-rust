@@ -2,10 +2,20 @@ use super::*;
 
 impl MediaLibrary {
     pub async fn find(&self, id: i64) -> Result<Media> {
-        self.repository.find(id).await?.ok_or(Error::NotFound(id))
+        self.repository
+            .find(id)
+            .await?
+            .map(|media| self.hydrate(media))
+            .ok_or(Error::NotFound(id))
     }
     pub async fn get_media(&self, owner: &ModelRef, collection: &str) -> Result<Vec<Media>> {
-        let mut media = self.repository.get(owner, collection).await?;
+        let mut media: Vec<_> = self
+            .repository
+            .get(owner, collection)
+            .await?
+            .into_iter()
+            .map(|media| self.hydrate(media))
+            .collect();
         media.sort_by_key(|media| (media.order_column, media.id));
         Ok(media)
     }
@@ -192,7 +202,8 @@ impl MediaLibrary {
             .set_order(media.order_column)
             .with_custom_properties(media.custom_properties);
         adder.manipulations = media.manipulations;
-        if preserve_uuid {
+        adder.php_manipulations = media.attributes.get("_php_manipulations").cloned();
+        if preserve_uuid && !self.repository.uses_php_paths() {
             adder.uuid = Some(media.uuid);
         }
         adder.to_media_collection(collection, disk).await
@@ -219,20 +230,56 @@ impl MediaLibrary {
         validate_file_name(name)?;
         self.validate_extension(name)?;
         let mut media = self.find(id).await?;
+        if media.file_name == name {
+            return Ok(media);
+        }
+        let previous_conversions = media.generated_conversions.clone();
         let previous = media.original_path.clone();
         let directory = previous
             .rsplit_once('/')
             .ok_or_else(|| Error::Invalid("original has no directory".into()))?
             .0;
-        let next = format!("{directory}/{}/{name}", uuid::Uuid::new_v4());
+        let next = if self.repository.uses_php_paths() {
+            format!("{directory}/{name}")
+        } else {
+            format!("{directory}/{}/{name}", uuid::Uuid::new_v4())
+        };
         storage::disk(&media.disk)?.copy(&previous, &next).await?;
+        self.apply_visibility(&media.disk, &next).await?;
         media.file_name = name.into();
         media.original_path = next;
+        if self.repository.uses_php_paths() {
+            let renamed = self.hydrate(media.clone());
+            for (conversion, previous) in &previous_conversions {
+                let next = &renamed.generated_conversions[conversion];
+                if next != previous {
+                    if !storage::disk(&media.conversions_disk)?
+                        .exists(previous)
+                        .await?
+                    {
+                        continue;
+                    }
+                    storage::disk(&media.conversions_disk)?
+                        .copy(previous, next)
+                        .await?;
+                    self.apply_visibility(&media.conversions_disk, next).await?;
+                }
+            }
+            media.generated_conversions = renamed.generated_conversions;
+        }
         media.revision += 1;
         media.updated_at = now().max(media.updated_at.saturating_add(1));
         if self.repository.update(&media, media.revision - 1).await? != 1 {
             return Err(Error::Conflict(id));
         }
+        let obsolete = previous_conversions
+            .into_iter()
+            .filter_map(|(conversion, path)| {
+                (media.generated_conversions.get(&conversion) != Some(&path)).then_some(path)
+            })
+            .collect();
+        self.delete_derivatives_after_commit(&media.conversions_disk, obsolete)
+            .await?;
         let disk = media.disk.clone();
         db::after_commit(move || async move { storage::disk(&disk)?.delete(&previous).await })
             .await?;
