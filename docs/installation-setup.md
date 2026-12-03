@@ -9,7 +9,7 @@ weight: 4
 ```toml
 [dependencies]
 laravel = { package = "laravel-rust", version = ">=0.1.0, <1.0", features = ["database-sqlite"] }
-spatie-laravel-medialibrary = "0.1.3"
+spatie-laravel-medialibrary = "0.1.4"
 ```
 
 - The package enables Laravel's backend-neutral `database` feature. Select `database-sqlite`, `database-postgres` or `database-mysql` on your application's Laravel dependency; SQLite above is an example, not a package requirement.
@@ -105,7 +105,7 @@ let mut library = MediaLibrary::new();
 library.use_php_media_model::<PhpMediaRecord>()?;
 ```
 
-- Register this instance in `with_services(|services| { services.instance(library); })` for HTTP requests, workers and maintenance commands. Do not run the snapshot-schema migration against an existing PHP table. Use the provider's migration opt-out when your app owns the tables, and supply any required `temporary_uploads`, `jobs` and `failed_jobs` tables through application migrations. A PHP media table does not include them.
+- Register this instance in `with_services(|services| { services.instance(library); })` for HTTP requests, workers and maintenance commands. Register `service_provider().without_migrations()` to avoid running the snapshot-schema migration against an existing PHP table, and supply any required `temporary_uploads`, `jobs` and `failed_jobs` tables through application migrations. A PHP media table does not include them.
 - `PhpMediaRecord` uses integer `model_id` values. Select `PhpStringMediaRecord` for tables created with `uuidMorphs` or string keys. Use the exact PHP morph alias or class name in `ModelRef::new`, or override `HasMedia::media_owner`. The owner type is not inferred from a Rust type name shared with PHP.
 - Point identically named Laravel disks at the same roots or buckets. Originals use `{prefix}/{id}/{file_name}`, conversions use `{prefix}/{id}/conversions/{stem}-{conversion}.{extension}`, and responsive files use `{prefix}/{id}/responsive-images/{stem}___{conversion}_{width}_{height}.{extension}`. An empty prefix adds no directory. Original responsive metadata uses the key `media_library_original` on disk and `""` in Rust's media methods.
 - Register the same conversion names, formats, `keep_original_format` settings and model-specific definitions as the PHP app. PHP's conversion flags do not store extensions. Unregistered conversions use PHP's default `jpg` extension; non-JPEG conversions need their definitions. Mirror custom PHP path generators and file namers with [path](advanced-usage/using-a-custom-directory-structure.md) and [naming](advanced-usage/naming-files.md) strategies.

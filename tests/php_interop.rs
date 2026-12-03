@@ -105,6 +105,9 @@ fn app(root: &Path, library: MediaLibrary) -> Application {
     let root = root.to_owned();
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|providers| {
+            providers.add(service_provider().without_migrations());
+        })
         .with_config(move |config, _| {
             config.database.add_connection(
                 "sqlite",
@@ -164,6 +167,7 @@ async fn php_v11_rows_and_files_can_be_read_updated_and_written_by_rust() -> lar
     copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;
     let library = library();
     let app = app(root.path(), library.clone());
+    support::migrate(&app).await;
     app.scope(async || {
         let expected: Value =
             serde_json::from_slice(&std::fs::read(root.path().join("expected.json"))?)?;
@@ -280,6 +284,7 @@ async fn running_php_and_rust_share_the_same_database_and_files_in_both_directio
     let mut library = library();
     library.config.tiny_placeholders = true;
     let app = app(root.path(), library.clone());
+    support::migrate(&app).await;
     let id = app
         .scope(async || {
             let owner = ModelRef::new("article", 7_i64);
