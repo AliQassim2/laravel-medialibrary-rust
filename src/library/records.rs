@@ -20,6 +20,37 @@ impl MediaLibrary {
         media.sort_by_key(|media| (media.order_column, media.id));
         Ok(media)
     }
+    /// Load a collection for many owners with one query per owner type, in the owners' order.
+    pub async fn get_media_for_owners(
+        &self,
+        owners: &[ModelRef],
+        collection: &str,
+    ) -> Result<Vec<Vec<Media>>> {
+        let mut media: Vec<_> = self
+            .repository
+            .get_many(owners, collection)
+            .await?
+            .into_iter()
+            .map(|media| self.hydrate(media))
+            .collect();
+        media.sort_by_key(|media| (media.order_column, media.id));
+        let mut grouped: BTreeMap<(String, ModelKey), Vec<Media>> = BTreeMap::new();
+        for item in media {
+            grouped
+                .entry((item.owner.kind.clone(), item.owner.id.clone()))
+                .or_default()
+                .push(item);
+        }
+        Ok(owners
+            .iter()
+            .map(|owner| {
+                grouped
+                    .get(&(owner.kind.clone(), owner.id.clone()))
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .collect())
+    }
     pub async fn find_as<M: serde::de::DeserializeOwned>(&self, id: i64) -> Result<M> {
         Ok(serde_json::from_value(serde_json::to_value(
             self.find(id).await?,

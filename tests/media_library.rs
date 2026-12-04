@@ -200,3 +200,63 @@ async fn real_owner_delete_hook_rolls_back_and_then_queues_cleanup() -> laravel:
     assert!(!root.path().join("originals").join(path).exists());
     Ok(())
 }
+
+#[tokio::test]
+async fn media_for_many_owners_loads_in_one_query_in_owner_order() -> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    let app = support::application(root.path());
+    support::migrate(&app).await;
+    app.scope(async || {
+        let library = MediaLibrary::new();
+        let first = ModelRef::new("article", 1);
+        let second = ModelRef::new("article", 2);
+        let empty = ModelRef::new("article", 3);
+        let other_kind = ModelRef::new("page", 1);
+        let mut added = Vec::new();
+        for (owner, collection) in [
+            (&first, "photos"),
+            (&second, "photos"),
+            (&first, "photos"),
+            (&first, "documents"),
+            (&other_kind, "photos"),
+        ] {
+            added.push(
+                library
+                    .add_media_from_bytes(owner, "photo.png", support::image())
+                    .to_media_collection(collection, None)
+                    .await?
+                    .id,
+            );
+        }
+        let queries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = queries.clone();
+        db::listen(move |query| {
+            if query.sql.contains("media") {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        let ids = |media: &Vec<Media>| media.iter().map(|media| media.id).collect::<Vec<_>>();
+        let photos = library
+            .get_media_for_owners(&[second.clone(), empty.clone(), first.clone()], "photos")
+            .await?;
+        assert_eq!(queries.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            photos.iter().map(ids).collect::<Vec<_>>(),
+            [vec![added[1]], vec![], vec![added[0], added[2]]]
+        );
+        let all = library
+            .get_media_for_owners(&[first.clone(), other_kind.clone()], "*")
+            .await?;
+        assert_eq!(all[0], library.get_media(&first, "*").await?);
+        assert_eq!(all[1], library.get_media(&other_kind, "*").await?);
+        assert!(
+            library
+                .get_media_for_owners(&[], "photos")
+                .await?
+                .is_empty()
+        );
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    Ok(())
+}
