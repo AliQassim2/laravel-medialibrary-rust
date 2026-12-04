@@ -400,6 +400,45 @@ async fn file_names_with_colons_are_stored_like_php() -> laravel::Result<()> {
         );
         assert_eq!(library.download(&media, "").await?.bytes, support::image());
         library.delete_media(media.id).await?;
+        assert!(
+            !root
+                .path()
+                .join("originals")
+                .join(&media.original_path)
+                .exists()
+        );
+        assert!(
+            !root
+                .path()
+                .join("derivatives")
+                .join(&media.generated_conversions["thumb"])
+                .exists()
+        );
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    Ok(())
+}
+
+#[cfg(windows)]
+#[laravel::test]
+async fn file_names_with_colons_are_rejected_on_windows() -> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;
+    let library = library();
+    let app = app(root.path(), library.clone());
+    app.scope(async || {
+        let owner = ModelRef::new("article", 7_i64);
+        for name in ["scan-10:30.png", "scan.png:stream"] {
+            assert!(matches!(
+                library
+                    .add_media_from_bytes(&owner, name, support::image())
+                    .to_media_collection("colons", None)
+                    .await,
+                Err(Error::Invalid(_))
+            ));
+        }
+        assert!(library.get_media(&owner, "colons").await?.is_empty());
         Ok::<_, laravel::Error>(())
     })
     .await?;
