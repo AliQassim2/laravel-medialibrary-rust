@@ -28,6 +28,9 @@ assert_eq!(listed[0][0].id, media.id);
 assert!(listed[1].is_empty());
 ```
 
+- Each result is ordered by `order_column`, then media ID, just like `get_media`. Pass `*` for every collection. Repeating an owner returns the same media list at each matching input position, without duplicating rows within those lists.
+- Both built-in table layouts batch queries. Custom repositories inherit one query per distinct owner unless they override `Repository::get_many`. Split very large owner lists into batches that fit your database's bound-parameter limit.
+
 - `get_path` returns a disk name and relative key.
 - `get_temporary_url(...).await` requires disk signing support; the final argument is a Unix expiry timestamp. Unsupported capabilities return an error:
 
