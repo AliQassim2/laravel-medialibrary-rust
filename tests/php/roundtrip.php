@@ -128,6 +128,12 @@ if ($operation === 'generate') {
     $placeholder = new DOMDocument;
     check($placeholder->loadXML(base64_decode(substr($images->item(0)->getAttribute('src'), strlen('data:image/svg+xml;base64,'))), LIBXML_NONET), 'Rust SVG placeholder must be valid XML');
     check($placeholder->documentElement->localName === 'svg', 'SVG metadata must contain an SVG document');
+    $plain = Article::findOrFail(7)->getFirstMedia('plain');
+    $php = Article::findOrFail(7)->addMediaFromString('php')->usingFileName('php.txt')->toMediaCollection('plain');
+    foreach (['manipulations', 'custom_properties', 'generated_conversions', 'responsive_images'] as $column) {
+        $written = $app['db']->table('media')->whereIn('id', [$plain->id, $php->id])->orderBy('id')->pluck($column)->all();
+        check($written[0] === $written[1], "Rust must encode an empty {$column} like PHP: {$written[0]} vs {$written[1]}");
+    }
     $rust->file_name = 'php-renamed.png';
     $rust->setCustomProperty('php_roundtrip', true)->save();
     echo "PHP v11 read Rust row, original, conversion, responsive images and custom properties; wrote back php_roundtrip\n";
