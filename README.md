@@ -38,6 +38,8 @@ Register `service_provider()` in your application's `with_providers` callback an
 
 Already have a media table and files written by PHP's `spatie/laravel-medialibrary` v11? Select `library.use_php_media_model::<PhpMediaRecord>()?` to share that table and storage with PHP. It reads and writes PHP columns, ID-based paths, conversion flags, responsive image metadata and custom properties without adding a revision column. See [installation](docs/installation-setup.md#existing-media-tables) for morph keys, migrations and conversion definitions.
 
+For listing pages, use `get_media_for_owners(&owners, "images").await?` to load media for several models at once. The built-in repositories run one query per owner type in either table layout. Results follow the input order, including an empty list for owners without media. See [retrieving media](docs/basic-usage/retrieving-media.md).
+
 For ACL-based S3 buckets, enable the `s3` feature and register `S3PublicVisibility` on the disks that should use `public-read`. Private disks remain private. See [filesystem behavior](docs/advanced-usage/overriding-the-default-filesystem-behaviour.md#public-s3-uploads).
 
 ## Testing
