@@ -212,6 +212,7 @@ async fn media_for_many_owners_loads_in_one_query_in_owner_order() -> laravel::R
         let second = ModelRef::new("article", 2);
         let empty = ModelRef::new("article", 3);
         let other_kind = ModelRef::new("page", 1);
+        let string_key = ModelRef::new("article", "1");
         let mut added = Vec::new();
         for (owner, collection) in [
             (&first, "photos"),
@@ -219,6 +220,7 @@ async fn media_for_many_owners_loads_in_one_query_in_owner_order() -> laravel::R
             (&first, "photos"),
             (&first, "documents"),
             (&other_kind, "photos"),
+            (&string_key, "photos"),
         ] {
             added.push(
                 library
@@ -228,6 +230,9 @@ async fn media_for_many_owners_loads_in_one_query_in_owner_order() -> laravel::R
                     .id,
             );
         }
+        library
+            .set_new_order(&first, &[added[2], added[0]], -2)
+            .await?;
         let queries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = queries.clone();
         db::listen(move |query| {
@@ -242,15 +247,23 @@ async fn media_for_many_owners_loads_in_one_query_in_owner_order() -> laravel::R
         assert_eq!(queries.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(
             photos.iter().map(ids).collect::<Vec<_>>(),
-            [vec![added[1]], vec![], vec![added[0], added[2]]]
+            [vec![added[1]], vec![], vec![added[2], added[0]]]
         );
         let all = library
             .get_media_for_owners(&[first.clone(), other_kind.clone()], "*")
             .await?;
+        assert_eq!(queries.load(std::sync::atomic::Ordering::SeqCst), 3);
         assert_eq!(all[0], library.get_media(&first, "*").await?);
         assert_eq!(all[1], library.get_media(&other_kind, "*").await?);
+        let owners = [first.clone(), other_kind.clone(), string_key, first.clone()];
+        let expected = library.get_media_for_owners(&owners, "*").await?;
+        assert_eq!(ids(&expected[2]), [added[5]]);
+        assert_eq!(expected[0], expected[3]);
+        let mut fallback = MediaLibrary::new();
+        fallback.repository(SingleOwnerRepository(library));
+        assert_eq!(fallback.get_media_for_owners(&owners, "*").await?, expected);
         assert!(
-            library
+            fallback
                 .get_media_for_owners(&[], "photos")
                 .await?
                 .is_empty()
@@ -259,4 +272,40 @@ async fn media_for_many_owners_loads_in_one_query_in_owner_order() -> laravel::R
     })
     .await?;
     Ok(())
+}
+
+struct SingleOwnerRepository(MediaLibrary);
+
+impl Repository for SingleOwnerRepository {
+    fn get<'a>(
+        &'a self,
+        owner: &'a ModelRef,
+        collection: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Result<Vec<Media>>> {
+        Box::pin(self.0.get_media(owner, collection))
+    }
+
+    fn find(&self, id: i64) -> futures_util::future::BoxFuture<'_, Result<Option<Media>>> {
+        Box::pin(async move { Ok(Some(self.0.find(id).await?)) })
+    }
+
+    fn page(&self, _: i64) -> futures_util::future::BoxFuture<'_, Result<Vec<Media>>> {
+        unimplemented!("read-only single-owner test repository")
+    }
+
+    fn insert<'a>(&'a self, _: &'a Media) -> futures_util::future::BoxFuture<'a, Result<i64>> {
+        unimplemented!("read-only single-owner test repository")
+    }
+
+    fn update<'a>(
+        &'a self,
+        _: &'a Media,
+        _: i64,
+    ) -> futures_util::future::BoxFuture<'a, Result<u64>> {
+        unimplemented!("read-only single-owner test repository")
+    }
+
+    fn delete(&self, _: i64) -> futures_util::future::BoxFuture<'_, Result<()>> {
+        unimplemented!("read-only single-owner test repository")
+    }
 }

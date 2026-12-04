@@ -4,7 +4,10 @@ use laravel::{
     db::{Builder, Values},
     model::{Column, CreateBuilder, Model},
 };
-use std::{collections::BTreeMap, marker::PhantomData};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    marker::PhantomData,
+};
 
 /// Map the package's fields onto an application's real `#[model]`.
 /// Extra columns must have native defaults or be set by the model's creating hook.
@@ -51,8 +54,11 @@ pub trait Repository: Send + Sync {
     ) -> BoxFuture<'a, Result<Vec<Media>>> {
         Box::pin(async move {
             let mut media = Vec::new();
+            let mut seen = BTreeSet::new();
             for owner in owners {
-                media.extend(self.get(owner, collection).await?);
+                if seen.insert((&owner.kind, &owner.id)) {
+                    media.extend(self.get(owner, collection).await?);
+                }
             }
             Ok(media)
         })
