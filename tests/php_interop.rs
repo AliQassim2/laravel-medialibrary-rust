@@ -562,6 +562,47 @@ async fn check_kept_formats(
 }
 
 #[laravel::test]
+async fn media_for_many_php_owners_loads_in_one_query() -> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;
+    let library = library();
+    let app = app(root.path(), library.clone());
+    app.scope(async || {
+        let shared = ModelRef::new("article", 7_i64);
+        let other = ModelRef::new("article", 8_i64);
+        let added = library
+            .add_media_from_bytes(&other, "rust.png", support::image())
+            .to_media_collection("photos", None)
+            .await?;
+        let queries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = queries.clone();
+        db::listen(move |query| {
+            if query.sql.contains("media") {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        let photos = library
+            .get_media_for_owners(&[other, ModelRef::new("article", 9_i64), shared], "photos")
+            .await?;
+        assert_eq!(queries.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            photos[0].iter().map(|media| media.id).collect::<Vec<_>>(),
+            [added.id]
+        );
+        assert!(photos[1].is_empty());
+        assert_eq!(photos[2].len(), 1);
+        assert_eq!(photos[2][0].original_path, "1/source.png");
+        assert_eq!(
+            library.get_path(&photos[2][0], "thumb")?.1,
+            "1/conversions/source-thumb.png"
+        );
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    Ok(())
+}
+
+#[laravel::test]
 async fn rust_writes_empty_php_json_columns_as_arrays_like_php() -> laravel::Result<()> {
     let root = tempfile::tempdir()?;
     copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;

@@ -18,6 +18,16 @@ let (disk, key) = library.get_path(&media, "")?;
 let thumb_url = library.get_available_url(&media, &["thumb", "preview"]).await?;
 ```
 
+- Load one collection for many owners, such as the rows of a listing, with one query per owner type. Results follow the owners' order, and owners without media get an empty list:
+
+```rust
+let listed = library
+    .get_media_for_owners(&[your_model.clone(), another_model.clone()], "images")
+    .await?;
+assert_eq!(listed[0][0].id, media.id);
+assert!(listed[1].is_empty());
+```
+
 - `get_path` returns a disk name and relative key.
 - `get_temporary_url(...).await` requires disk signing support; the final argument is a Unix expiry timestamp. Unsupported capabilities return an error:
 

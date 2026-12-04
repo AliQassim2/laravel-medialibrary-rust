@@ -397,6 +397,31 @@ impl<M: PhpMediaModel> Repository for PhpRepository<M> {
                 .collect()
         })
     }
+    fn get_many<'a>(
+        &'a self,
+        owners: &'a [ModelRef],
+        collection: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<Media>>> {
+        Box::pin(async move {
+            let mut media = Vec::new();
+            for (kind, keys) in
+                crate::repository::keys_by_kind(owners, |owner| M::owner_key(&owner.id))?
+            {
+                let query = M::media_query()
+                    .filter(M::MODEL_TYPE.eq(kind))
+                    .filter(db::col(M::MODEL_ID.name()).is_in(keys));
+                let query = if collection == "*" {
+                    query
+                } else {
+                    query.filter(M::COLLECTION.eq(collection))
+                };
+                for row in query.get().await? {
+                    media.push(self.decode(row)?);
+                }
+            }
+            Ok(media)
+        })
+    }
     fn page(&self, after: i64) -> BoxFuture<'_, Result<Vec<Media>>> {
         Box::pin(async move {
             M::media_query()

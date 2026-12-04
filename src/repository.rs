@@ -4,7 +4,10 @@ use laravel::{
     db::{Builder, Values},
     model::{Column, CreateBuilder, Model},
 };
-use std::marker::PhantomData;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    marker::PhantomData,
+};
 
 /// Map the package's fields onto an application's real `#[model]`.
 /// Extra columns must have native defaults or be set by the model's creating hook.
@@ -43,10 +46,38 @@ pub trait Repository: Send + Sync {
         owner: &'a ModelRef,
         collection: &'a str,
     ) -> BoxFuture<'a, Result<Vec<Media>>>;
+    /// Load media for many owners at once. Override to avoid one query per owner.
+    fn get_many<'a>(
+        &'a self,
+        owners: &'a [ModelRef],
+        collection: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<Media>>> {
+        Box::pin(async move {
+            let mut media = Vec::new();
+            let mut seen = BTreeSet::new();
+            for owner in owners {
+                if seen.insert((&owner.kind, &owner.id)) {
+                    media.extend(self.get(owner, collection).await?);
+                }
+            }
+            Ok(media)
+        })
+    }
     fn page(&self, after: i64) -> BoxFuture<'_, Result<Vec<Media>>>;
     fn insert<'a>(&'a self, media: &'a Media) -> BoxFuture<'a, Result<i64>>;
     fn update<'a>(&'a self, media: &'a Media, revision: i64) -> BoxFuture<'a, Result<u64>>;
     fn delete(&self, id: i64) -> BoxFuture<'_, Result<()>>;
+}
+
+pub(crate) fn keys_by_kind<K>(
+    owners: &[ModelRef],
+    key: impl Fn(&ModelRef) -> Result<K>,
+) -> Result<BTreeMap<&String, Vec<K>>> {
+    let mut keys: BTreeMap<_, Vec<K>> = BTreeMap::new();
+    for owner in owners {
+        keys.entry(&owner.kind).or_default().push(key(owner)?);
+    }
+    Ok(keys)
 }
 
 pub(crate) struct ModelRepository<M>(pub PhantomData<M>);
@@ -78,6 +109,31 @@ impl<M: MediaModel> Repository for ModelRepository<M> {
                 .into_iter()
                 .map(|row| M::DATA.get(&row).clone())
                 .collect())
+        })
+    }
+    fn get_many<'a>(
+        &'a self,
+        owners: &'a [ModelRef],
+        collection: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<Media>>> {
+        Box::pin(async move {
+            let mut media = Vec::new();
+            for (kind, keys) in keys_by_kind(owners, ModelRef::stored_key)? {
+                let mut query = M::media_query()
+                    .filter(M::OWNER_KIND.eq(kind))
+                    .filter(M::OWNER_ID.is_in(keys));
+                if collection != "*" {
+                    query = query.filter(M::COLLECTION.eq(collection));
+                }
+                media.extend(
+                    query
+                        .get()
+                        .await?
+                        .into_iter()
+                        .map(|row| M::DATA.get(&row).clone()),
+                );
+            }
+            Ok(media)
         })
     }
     fn page(&self, after: i64) -> BoxFuture<'_, Result<Vec<Media>>> {
