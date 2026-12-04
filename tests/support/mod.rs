@@ -59,7 +59,7 @@ pub fn application(root: &Path) -> Application {
 }
 
 pub fn migrations() -> laravel::db::Migrations {
-    laravel::db::migrations!("tests/support/migrations")
+    spatie_package_tools::migrations!("tests/support/migrations")
 }
 
 pub fn application_with(root: &Path, library: MediaLibrary, events: Events) -> Application {
