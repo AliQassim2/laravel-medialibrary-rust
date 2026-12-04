@@ -4,6 +4,8 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 
 ## Unreleased
 
+- Name and encode `keep_original_image_format` conversions like PHP: `jpeg` and other kept extensions are retained verbatim, and originals outside PHP's kept formats, such as BMP and TIFF, use the conversion's format (`jpg` by default) instead of their own.
+
 ## 0.1.5
 
 - Register bundled migrations on Laravel Rust 0.1 and 0.2 through Package Tools 0.1.6. Laravel 0.1.0 remains supported.

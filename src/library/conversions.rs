@@ -126,16 +126,11 @@ impl MediaLibrary {
         }
         let original = self.download(&media, "").await?.bytes;
         let mut conversion = conversion.clone();
-        if conversion.keep_original_format {
-            conversion.format = match media.mime_type.as_str() {
-                "image/png" => crate::OutputFormat::Png,
-                "image/webp" => crate::OutputFormat::Webp,
-                "image/gif" => crate::OutputFormat::Gif,
-                "image/avif" => crate::OutputFormat::Avif,
-                "image/tiff" => crate::OutputFormat::Tiff,
-                "image/bmp" => crate::OutputFormat::Bmp,
-                _ => crate::OutputFormat::Jpeg,
-            };
+        let kept = conversion
+            .kept_original_format(&media.file_name)
+            .map(|(format, extension)| (format, extension.to_owned()));
+        if let Some((format, _)) = &kept {
+            conversion.format = *format;
         }
         let mut manipulations = crate::php::conversion_manipulations(&media, &conversion.name)?;
         // PHP's persisted operations override the same operations in conversion definitions.
@@ -179,11 +174,13 @@ impl MediaLibrary {
         })
         .await
         .map_err(|error| Error::Conversion(error.to_string()))??;
-        let name = self.file_namer.conversion_file_name(
-            &media,
-            &conversion.name,
-            conversion.format.extension(),
+        let extension = kept.map_or_else(
+            || conversion.format.extension().to_owned(),
+            |(_, extension)| extension,
         );
+        let name = self
+            .file_namer
+            .conversion_file_name(&media, &conversion.name, &extension);
         validate_file_name(&name)?;
         // Each attempt writes a new key, so a stale worker cannot overwrite a newer conversion.
         let path = if self.repository.uses_php_paths() {

@@ -408,6 +408,25 @@ impl Conversion {
         self.keep_original_format = true;
         self
     }
+    /// PHP keeps these original extensions verbatim; other originals use the conversion's format.
+    pub(crate) fn kept_original_format<'a>(
+        &self,
+        file_name: &'a str,
+    ) -> Option<(OutputFormat, &'a str)> {
+        if !self.keep_original_format {
+            return None;
+        }
+        let (_, extension) = file_name.rsplit_once('.')?;
+        let format = match extension.to_ascii_lowercase().as_str() {
+            "jpg" | "jpeg" | "pjpg" => OutputFormat::Jpeg,
+            "png" => OutputFormat::Png,
+            "gif" => OutputFormat::Gif,
+            "webp" => OutputFormat::Webp,
+            "avif" => OutputFormat::Avif,
+            _ => return None,
+        };
+        Some((format, extension))
+    }
     pub fn pdf_page(mut self, page: u32) -> Self {
         self.pdf_page = page;
         self
