@@ -4,6 +4,8 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 
 ## Unreleased
 
+- Write empty PHP-table `manipulations`, `custom_properties`, `generated_conversions` and `responsive_images` as `[]`, as PHP's array casts do, instead of `{}`.
+
 ## 0.1.5
 
 - Register bundled migrations on Laravel Rust 0.1 and 0.2 through Package Tools 0.1.6. Laravel 0.1.0 remains supported.
