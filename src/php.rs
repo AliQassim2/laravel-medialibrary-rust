@@ -121,6 +121,13 @@ struct Row {
     attributes: serde_json::Map<String, Value>,
 }
 
+fn php_array(value: Value) -> Value {
+    match value {
+        Value::Object(map) if map.is_empty() => json!([]),
+        value => value,
+    }
+}
+
 fn timestamp(seconds: u64) -> Result<Timestamp> {
     Timestamp::from_second(
         i64::try_from(seconds).map_err(|_| Error::Invalid("timestamp overflow".into()))?,
@@ -446,10 +453,13 @@ impl<M: PhpMediaModel> Repository for PhpRepository<M> {
                     i64::try_from(media.size)
                         .map_err(|_| Error::Invalid("size overflow".into()))?,
                 )
-                .set(M::MANIPULATIONS, Self::manipulations(media)?)
-                .set(M::CUSTOM_PROPERTIES, media.custom_properties.clone())
-                .set(M::GENERATED_CONVERSIONS, Self::generated(media))
-                .set(M::RESPONSIVE_IMAGES, Self::responsive(media))
+                .set(M::MANIPULATIONS, php_array(Self::manipulations(media)?))
+                .set(
+                    M::CUSTOM_PROPERTIES,
+                    php_array(media.custom_properties.clone()),
+                )
+                .set(M::GENERATED_CONVERSIONS, php_array(Self::generated(media)))
+                .set(M::RESPONSIVE_IMAGES, php_array(Self::responsive(media)))
                 .set(M::ORDER, Some(media.order_column))
                 .set(M::CREATED_AT, Some(timestamp(media.created_at)?))
                 .set(M::UPDATED_AT, Some(timestamp(media.updated_at)?))
@@ -466,10 +476,22 @@ impl<M: PhpMediaModel> Repository for PhpRepository<M> {
                     Values::new()
                         .set(M::NAME.name(), media.name.clone())
                         .set(M::FILE_NAME.name(), media.file_name.clone())
-                        .set(M::MANIPULATIONS.name(), Self::manipulations(media)?)
-                        .set(M::CUSTOM_PROPERTIES.name(), media.custom_properties.clone())
-                        .set(M::GENERATED_CONVERSIONS.name(), Self::generated(media))
-                        .set(M::RESPONSIVE_IMAGES.name(), Self::responsive(media))
+                        .set(
+                            M::MANIPULATIONS.name(),
+                            php_array(Self::manipulations(media)?),
+                        )
+                        .set(
+                            M::CUSTOM_PROPERTIES.name(),
+                            php_array(media.custom_properties.clone()),
+                        )
+                        .set(
+                            M::GENERATED_CONVERSIONS.name(),
+                            php_array(Self::generated(media)),
+                        )
+                        .set(
+                            M::RESPONSIVE_IMAGES.name(),
+                            php_array(Self::responsive(media)),
+                        )
                         .set(M::ORDER.name(), media.order_column)
                         .set(M::UPDATED_AT.name(), timestamp(media.updated_at)?),
                 )

@@ -308,6 +308,10 @@ async fn running_php_and_rust_share_the_same_database_and_files_in_both_directio
                 .with_responsive_images()
                 .to_media_collection("rust", None)
                 .await?;
+            library
+                .add_media_from_bytes(&owner, "plain.txt", b"plain".to_vec())
+                .to_media_collection("plain", None)
+                .await?;
             let renamed = library.rename_media(rust.id, "renamed.png").await?;
             assert!(library.conversion_exists(&renamed, "thumb").await?);
             std::fs::write(
@@ -395,6 +399,33 @@ async fn media_for_many_php_owners_loads_in_one_query() -> laravel::Result<()> {
             library.get_path(&photos[2][0], "thumb")?.1,
             "1/conversions/source-thumb.png"
         );
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn rust_writes_empty_php_json_columns_as_arrays_like_php() -> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;
+    let library = library();
+    let app = app(root.path(), library.clone());
+    app.scope(async || {
+        let owner = ModelRef::new("article", 7_i64);
+        let mut media = library
+            .add_media_from_bytes(&owner, "plain.txt", b"plain".to_vec())
+            .to_media_collection("plain", None)
+            .await?;
+        let columns = async |id: i64| {
+            db::query!("SELECT manipulations || custom_properties || generated_conversions || responsive_images FROM media WHERE id = {id}")
+                .scalar::<String>()
+                .await
+        };
+        assert_eq!(columns(media.id).await?.as_deref(), Some("[][][][]"));
+        media.name = "renamed".into();
+        library.save(&mut media).await?;
+        assert_eq!(columns(media.id).await?.as_deref(), Some("[][][][]"));
         Ok::<_, laravel::Error>(())
     })
     .await?;

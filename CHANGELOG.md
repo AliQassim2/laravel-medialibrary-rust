@@ -5,6 +5,7 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 ## Unreleased
 
 - Add `get_media_for_owners` to load a collection for many owners with one query per owner type, and an overridable `Repository::get_many` that defaults to one `get` per owner.
+- Write empty PHP-table `manipulations`, `custom_properties`, `generated_conversions` and `responsive_images` as `[]`, as PHP's array casts do, instead of `{}`.
 
 ## 0.1.5
 
