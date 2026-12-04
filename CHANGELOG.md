@@ -4,6 +4,8 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 
 ## Unreleased
 
+- Accept `:` in file names and storage keys, as PHP's default sanitizer keeps it, so rows written by PHP with such names can be read, converted and deleted. Windows still rejects `:`.
+
 ## 0.1.5
 
 - Register bundled migrations on Laravel Rust 0.1 and 0.2 through Package Tools 0.1.6. Laravel 0.1.0 remains supported.

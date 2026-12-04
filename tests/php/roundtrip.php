@@ -128,6 +128,12 @@ if ($operation === 'generate') {
     $placeholder = new DOMDocument;
     check($placeholder->loadXML(base64_decode(substr($images->item(0)->getAttribute('src'), strlen('data:image/svg+xml;base64,'))), LIBXML_NONET), 'Rust SVG placeholder must be valid XML');
     check($placeholder->documentElement->localName === 'svg', 'SVG metadata must contain an SVG document');
+    $colon = Article::findOrFail(7)->getFirstMedia('colons');
+    check($colon->file_name === 'rust-10:30.png', 'PHP must read a Rust file name with a colon');
+    check(file_exists($colon->getPath()) && file_exists($colon->getPath('thumb')), 'PHP must find Rust files with a colon in their name');
+    copy($root.'/source.png', $root.'/scan 10:30.png');
+    $php = Article::findOrFail(7)->addMedia($root.'/scan 10:30.png')->toMediaCollection('php-colons');
+    check($php->file_name === 'scan-10:30.png', 'PHP keeps colons when sanitizing file names');
     $rust->file_name = 'php-renamed.png';
     $rust->setCustomProperty('php_roundtrip', true)->save();
     echo "PHP v11 read Rust row, original, conversion, responsive images and custom properties; wrote back php_roundtrip\n";
