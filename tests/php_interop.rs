@@ -138,6 +138,15 @@ fn app(root: &Path, library: MediaLibrary) -> Application {
         .create()
 }
 
+fn encoded(format: image::ImageFormat) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::load_from_memory(&support::image())
+        .unwrap()
+        .write_to(&mut bytes, format)
+        .unwrap();
+    bytes.into_inner()
+}
+
 fn library() -> MediaLibrary {
     let mut library = MediaLibrary::new();
     library.use_php_media_model::<PhpMediaRecord>().unwrap();
@@ -157,6 +166,15 @@ fn library() -> MediaLibrary {
         Conversion::new("stored")
             .width(30)
             .format(OutputFormat::Png)
+            .non_queued()
+            .non_optimized(),
+    );
+    library.register_conversion(
+        "article",
+        Conversion::new("kept")
+            .width(8)
+            .keep_original_image_format()
+            .perform_on_collections(["kept"])
             .non_queued()
             .non_optimized(),
     );
@@ -308,6 +326,15 @@ async fn running_php_and_rust_share_the_same_database_and_files_in_both_directio
                 .with_responsive_images()
                 .to_media_collection("rust", None)
                 .await?;
+            for (file_name, format) in [
+                ("photo.jpeg", image::ImageFormat::Jpeg),
+                ("scan.bmp", image::ImageFormat::Bmp),
+            ] {
+                library
+                    .add_media_from_bytes(&owner, file_name, encoded(format))
+                    .to_media_collection("kept", None)
+                    .await?;
+            }
             library
                 .add_media_from_bytes(&owner, "rust-10:30.png", support::image())
                 .to_media_collection("colons", None)
@@ -358,6 +385,19 @@ async fn running_php_and_rust_share_the_same_database_and_files_in_both_directio
         assert!(!library.download(&colon, "").await?.bytes.is_empty());
         let colon = library.regenerate(colon.id, &["thumb"], false).await?;
         assert!(library.conversion_exists(&colon, "thumb").await?);
+        let kept = library
+            .get_media(&ModelRef::new("article", 7_i64), "kept")
+            .await?
+            .into_iter()
+            .find(|media| media.file_name == "php.jpeg")
+            .unwrap();
+        assert!(
+            library
+                .get_path(&kept, "kept")?
+                .1
+                .ends_with("/php-kept.jpeg")
+        );
+        assert!(library.conversion_exists(&kept, "kept").await?);
         let moved = library
             .move_media(id, &ModelRef::new("article", 8_i64), "moved", None)
             .await?;
@@ -439,6 +479,82 @@ async fn file_names_with_colons_are_rejected_on_windows() -> laravel::Result<()>
             ));
         }
         assert!(library.get_media(&owner, "colons").await?.is_empty());
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn kept_image_formats_use_php_conversion_extensions_and_encodings() -> laravel::Result<()> {
+    check_kept_formats(&[
+        (
+            "photo.jpeg",
+            image::ImageFormat::Jpeg,
+            "photo-kept.jpeg",
+            "image/jpeg",
+        ),
+        (
+            "photo.JPEG",
+            image::ImageFormat::Jpeg,
+            "photo-kept.JPEG",
+            "image/jpeg",
+        ),
+        (
+            "scan.bmp",
+            image::ImageFormat::Bmp,
+            "scan-kept.jpg",
+            "image/jpeg",
+        ),
+        (
+            "logo.png",
+            image::ImageFormat::Png,
+            "logo-kept.png",
+            "image/png",
+        ),
+    ])
+    .await
+}
+
+#[laravel::test]
+#[ignore = "requires ImageMagick; executed in macOS CI"]
+async fn kept_tiff_uses_php_conversion_extension_and_encoding() -> laravel::Result<()> {
+    check_kept_formats(&[(
+        "scan.tiff",
+        image::ImageFormat::Tiff,
+        "scan-kept.jpg",
+        "image/jpeg",
+    )])
+    .await
+}
+
+async fn check_kept_formats(
+    cases: &[(&str, image::ImageFormat, &str, &str)],
+) -> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;
+    let library = library();
+    let app = app(root.path(), library.clone());
+    app.scope(async || {
+        let owner = ModelRef::new("article", 7_i64);
+        for &(file_name, format, conversion, mime) in cases {
+            let added = library
+                .add_media_from_bytes(&owner, file_name, encoded(format))
+                .to_media_collection("kept", None)
+                .await?;
+            let media = library.find(added.id).await?;
+            assert_eq!(
+                library.get_path(&media, "kept")?.1,
+                format!("{}/conversions/{conversion}", media.id)
+            );
+            assert!(library.conversion_exists(&media, "kept").await?);
+            let download = library.download(&media, "kept").await?;
+            assert_eq!(
+                image::guess_format(&download.bytes)?.to_mime_type(),
+                mime,
+                "{file_name}"
+            );
+        }
         Ok::<_, laravel::Error>(())
     })
     .await?;

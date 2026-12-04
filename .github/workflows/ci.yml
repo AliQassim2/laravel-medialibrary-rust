@@ -57,7 +57,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           composer install --working-dir=tests/php --no-interaction --prefer-dist
-          cargo test --locked --all-features --test php_interop -- --include-ignored --nocapture
+          cargo test --locked --all-features --test php_interop running_php_and_rust -- --ignored --nocapture
       - name: Test public and private S3 visibility
         if: runner.os == 'Linux'
         run: |
@@ -107,7 +107,9 @@ jobs:
         run: brew install imagemagick poppler ffmpeg
       - name: Test native conversions and animation
         if: runner.os == 'macOS'
-        run: cargo test --locked --all-features --test image_operations --test native_generators -- --ignored
+        run: |
+          cargo test --locked --all-features --test image_operations --test native_generators -- --ignored
+          cargo test --locked --all-features --test php_interop kept_tiff -- --ignored
 
   msrv:
     name: MSRV / 1.99.0
