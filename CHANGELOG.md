@@ -4,6 +4,11 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 
 ## Unreleased
 
+## 0.1.5
+
+- Register bundled migrations on Laravel Rust 0.1 and 0.2 through Package Tools 0.1.6. Laravel 0.1.0 remains supported.
+- Test the newest published Laravel release in CI alongside the oldest supported version.
+
 ## 0.1.4
 
 - Share existing PHP medialibrary v11 tables and storage through overridable PHP-column models and repositories, including integer/string morph keys and nullable legacy fields.

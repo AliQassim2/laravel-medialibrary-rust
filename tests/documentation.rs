@@ -1,4 +1,5 @@
 #![allow(dead_code, unused_imports, unused_variables, unused_mut)]
+#![recursion_limit = "256"]
 
 mod support;
 
