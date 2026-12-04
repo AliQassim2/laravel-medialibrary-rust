@@ -177,7 +177,8 @@ pub trait UrlGenerator: Send + Sync {
 pub(crate) fn validate_path(path: &str) -> Result<()> {
     if path.is_empty()
         || path.starts_with('/')
-        || path.contains(['\\', '\0', ':'])
+        || path.contains(['\\', '\0'])
+        || (cfg!(windows) && path.contains(':'))
         || path.split('/').any(|part| {
             part.is_empty() || part == "." || part == ".." || part.chars().any(char::is_control)
         })

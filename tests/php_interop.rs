@@ -336,6 +336,10 @@ async fn running_php_and_rust_share_the_same_database_and_files_in_both_directio
                     .await?;
             }
             library
+                .add_media_from_bytes(&owner, "rust-10:30.png", support::image())
+                .to_media_collection("colons", None)
+                .await?;
+            library
                 .add_media_from_bytes(&owner, "plain.txt", b"plain".to_vec())
                 .to_media_collection("plain", None)
                 .await?;
@@ -373,6 +377,14 @@ async fn running_php_and_rust_share_the_same_database_and_files_in_both_directio
         assert_eq!(media.file_name, "php-renamed.png");
         assert_eq!(library.download(&media, "").await?.bytes, support::image());
         assert!(library.conversion_exists(&media, "thumb").await?);
+        let colon = library
+            .get_first_media(&ModelRef::new("article", 7_i64), "php-colons")
+            .await?
+            .unwrap();
+        assert_eq!(colon.file_name, "scan-10:30.png");
+        assert!(!library.download(&colon, "").await?.bytes.is_empty());
+        let colon = library.regenerate(colon.id, &["thumb"], false).await?;
+        assert!(library.conversion_exists(&colon, "thumb").await?);
         let kept = library
             .get_media(&ModelRef::new("article", 7_i64), "kept")
             .await?
@@ -401,6 +413,75 @@ async fn running_php_and_rust_share_the_same_database_and_files_in_both_directio
     })
     .await?;
     php("verify-move", root.path());
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[laravel::test]
+async fn file_names_with_colons_are_stored_like_php() -> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;
+    let library = library();
+    let app = app(root.path(), library.clone());
+    app.scope(async || {
+        let owner = ModelRef::new("article", 7_i64);
+        let media = library
+            .add_media_from_bytes(&owner, "scan-10:30.png", support::image())
+            .to_media_collection("colons", None)
+            .await?;
+        assert_eq!(media.original_path, format!("{}/scan-10:30.png", media.id));
+        assert!(
+            root.path()
+                .join(format!(
+                    "derivatives/{}/conversions/scan-10:30-thumb.png",
+                    media.id
+                ))
+                .exists()
+        );
+        assert_eq!(library.download(&media, "").await?.bytes, support::image());
+        library.delete_media(media.id).await?;
+        assert!(
+            !root
+                .path()
+                .join("originals")
+                .join(&media.original_path)
+                .exists()
+        );
+        assert!(
+            !root
+                .path()
+                .join("derivatives")
+                .join(&media.generated_conversions["thumb"])
+                .exists()
+        );
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    Ok(())
+}
+
+#[cfg(windows)]
+#[laravel::test]
+async fn file_names_with_colons_are_rejected_on_windows() -> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;
+    let library = library();
+    let app = app(root.path(), library.clone());
+    app.scope(async || {
+        let owner = ModelRef::new("article", 7_i64);
+        for name in ["scan-10:30.png", "scan.png:stream"] {
+            assert!(matches!(
+                library
+                    .add_media_from_bytes(&owner, name, support::image())
+                    .to_media_collection("colons", None)
+                    .await,
+                Err(Error::Invalid(_))
+            ));
+        }
+        assert!(library.get_media(&owner, "colons").await?.is_empty());
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
     Ok(())
 }
 

@@ -28,6 +28,7 @@ impl FileNamer for ConversionNames {
 ```
 
 - Override `original_file_name` for new originals and `download_file_name` for ZIP entries. Return a filename, not a directory. Generated names are validated before writing.
+- Filenames may contain `:`, which PHP's default sanitizer keeps. Windows rejects it, because there it selects a drive or an alternate data stream.
 
 ### Naming responsive image files
 
