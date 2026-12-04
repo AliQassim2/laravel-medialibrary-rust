@@ -161,12 +161,9 @@ impl MediaLibrary {
                     .iter()
                     .find(|conversion| conversion.name == *name);
                 let extension = match conversion {
-                    Some(conversion) if conversion.keep_original_format => media
-                        .file_name
-                        .rsplit_once('.')
-                        .map(|(_, extension)| extension)
-                        .unwrap_or("jpg"),
-                    Some(conversion) => conversion.format.extension(),
+                    Some(conversion) => conversion
+                        .kept_original_format(&media.file_name)
+                        .map_or(conversion.format.extension(), |(_, extension)| extension),
                     None => "jpg",
                 };
                 (

@@ -4,6 +4,7 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 
 ## Unreleased
 
+- Name and encode `keep_original_image_format` conversions like PHP: `jpeg` and other kept extensions are retained verbatim, and originals outside PHP's kept formats, such as BMP and TIFF, use the conversion's format (`jpg` by default) instead of their own.
 - Write empty PHP-table `manipulations`, `custom_properties`, `generated_conversions` and `responsive_images` as `[]`, as PHP's array casts do, instead of `{}`.
 
 ## 0.1.5

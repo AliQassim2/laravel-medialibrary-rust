@@ -31,6 +31,7 @@ class Article extends Model implements HasMedia
     {
         $this->addMediaConversion('thumb')->width(24)->format('png')->nonQueued()->nonOptimized();
         $this->addMediaConversion('stored')->width(30)->format('png')->nonQueued()->nonOptimized();
+        $this->addMediaConversion('kept')->width(8)->keepOriginalImageFormat()->performOnCollections('kept')->nonQueued()->nonOptimized();
     }
 }
 
@@ -128,6 +129,16 @@ if ($operation === 'generate') {
     $placeholder = new DOMDocument;
     check($placeholder->loadXML(base64_decode(substr($images->item(0)->getAttribute('src'), strlen('data:image/svg+xml;base64,'))), LIBXML_NONET), 'Rust SVG placeholder must be valid XML');
     check($placeholder->documentElement->localName === 'svg', 'SVG metadata must contain an SVG document');
+    $kept = Article::findOrFail(7)->getMedia('kept')->keyBy('file_name');
+    foreach (['photo.jpeg' => 'photo-kept.jpeg', 'scan.bmp' => 'scan-kept.jpg'] as $fileName => $conversion) {
+        check(basename($kept[$fileName]->getPath('kept')) === $conversion, "PHP must name the kept conversion of {$fileName} {$conversion}");
+        check(file_exists($kept[$fileName]->getPath('kept')), "PHP must find the Rust kept conversion of {$fileName}");
+        check(getimagesize($kept[$fileName]->getPath('kept'))['mime'] === 'image/jpeg', "The kept conversion of {$fileName} must be a JPEG");
+    }
+    $image = imagecreatetruecolor(96, 32);
+    imagejpeg($image, $root.'/php.jpeg');
+    $php = Article::findOrFail(7)->addMedia($root.'/php.jpeg')->toMediaCollection('kept');
+    check(basename($php->getPath('kept')) === 'php-kept.jpeg' && file_exists($php->getPath('kept')), 'PHP must write its kept JPEG conversion');
     $plain = Article::findOrFail(7)->getFirstMedia('plain');
     $php = Article::findOrFail(7)->addMediaFromString('php')->usingFileName('php.txt')->toMediaCollection('plain');
     foreach (['manipulations', 'custom_properties', 'generated_conversions', 'responsive_images'] as $column) {
