@@ -312,6 +312,10 @@ async fn running_php_and_rust_share_the_same_database_and_files_in_both_directio
                 .add_media_from_bytes(&owner, "rust-10:30.png", support::image())
                 .to_media_collection("colons", None)
                 .await?;
+            library
+                .add_media_from_bytes(&owner, "plain.txt", b"plain".to_vec())
+                .to_media_collection("plain", None)
+                .await?;
             let renamed = library.rename_media(rust.id, "renamed.png").await?;
             assert!(library.conversion_exists(&renamed, "thumb").await?);
             std::fs::write(
@@ -396,6 +400,33 @@ async fn file_names_with_colons_are_stored_like_php() -> laravel::Result<()> {
         );
         assert_eq!(library.download(&media, "").await?.bytes, support::image());
         library.delete_media(media.id).await?;
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn rust_writes_empty_php_json_columns_as_arrays_like_php() -> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;
+    let library = library();
+    let app = app(root.path(), library.clone());
+    app.scope(async || {
+        let owner = ModelRef::new("article", 7_i64);
+        let mut media = library
+            .add_media_from_bytes(&owner, "plain.txt", b"plain".to_vec())
+            .to_media_collection("plain", None)
+            .await?;
+        let columns = async |id: i64| {
+            db::query!("SELECT manipulations || custom_properties || generated_conversions || responsive_images FROM media WHERE id = {id}")
+                .scalar::<String>()
+                .await
+        };
+        assert_eq!(columns(media.id).await?.as_deref(), Some("[][][][]"));
+        media.name = "renamed".into();
+        library.save(&mut media).await?;
+        assert_eq!(columns(media.id).await?.as_deref(), Some("[][][][]"));
         Ok::<_, laravel::Error>(())
     })
     .await?;

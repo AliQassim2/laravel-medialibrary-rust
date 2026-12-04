@@ -5,6 +5,7 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 ## Unreleased
 
 - Accept `:` in file names and storage keys, as PHP's default sanitizer keeps it, so rows written by PHP with such names can be read, converted and deleted. Windows still rejects `:`.
+- Write empty PHP-table `manipulations`, `custom_properties`, `generated_conversions` and `responsive_images` as `[]`, as PHP's array casts do, instead of `{}`.
 
 ## 0.1.5
 

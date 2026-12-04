@@ -134,6 +134,12 @@ if ($operation === 'generate') {
     copy($root.'/source.png', $root.'/scan 10:30.png');
     $php = Article::findOrFail(7)->addMedia($root.'/scan 10:30.png')->toMediaCollection('php-colons');
     check($php->file_name === 'scan-10:30.png', 'PHP keeps colons when sanitizing file names');
+    $plain = Article::findOrFail(7)->getFirstMedia('plain');
+    $php = Article::findOrFail(7)->addMediaFromString('php')->usingFileName('php.txt')->toMediaCollection('plain');
+    foreach (['manipulations', 'custom_properties', 'generated_conversions', 'responsive_images'] as $column) {
+        $written = $app['db']->table('media')->whereIn('id', [$plain->id, $php->id])->orderBy('id')->pluck($column)->all();
+        check($written[0] === $written[1], "Rust must encode an empty {$column} like PHP: {$written[0]} vs {$written[1]}");
+    }
     $rust->file_name = 'php-renamed.png';
     $rust->setCustomProperty('php_roundtrip', true)->save();
     echo "PHP v11 read Rust row, original, conversion, responsive images and custom properties; wrote back php_roundtrip\n";
