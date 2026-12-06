@@ -398,6 +398,15 @@ async fn running_php_and_rust_share_the_same_database_and_files_in_both_directio
                 .ends_with("/php-kept.jpeg")
         );
         assert!(library.conversion_exists(&kept, "kept").await?);
+        let plain = library
+            .get_media(&ModelRef::new("article", 7_i64), "plain")
+            .await?
+            .into_iter()
+            .find(|media| media.file_name == "php.txt")
+            .unwrap();
+        library
+            .copy_to(plain.id, &ModelRef::new("article", 8_i64), "copied", None)
+            .await?;
         let moved = library
             .move_media(id, &ModelRef::new("article", 8_i64), "moved", None)
             .await?;
@@ -623,6 +632,45 @@ async fn rust_writes_empty_php_json_columns_as_arrays_like_php() -> laravel::Res
         media.name = "renamed".into();
         library.save(&mut media).await?;
         assert_eq!(columns(media.id).await?.as_deref(), Some("[][][][]"));
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn media_with_empty_php_json_columns_can_be_copied_like_php() -> laravel::Result<()> {
+    let root = tempfile::tempdir()?;
+    copy_fixture(Path::new("tests/fixtures/php-media"), root.path())?;
+    let library = library();
+    let app = app(root.path(), library.clone());
+    app.scope(async || {
+        let owner = ModelRef::new("article", 7_i64);
+        let rust = library
+            .add_media_from_bytes(&owner, "plain.txt", b"plain".to_vec())
+            .to_media_collection("plain", None)
+            .await?;
+        db::query!("INSERT INTO media (model_type, model_id, uuid, collection_name, name, file_name, mime_type, disk, conversions_disk, size, manipulations, custom_properties, generated_conversions, responsive_images, order_column) VALUES ('article', 7, 'f0c7c1e2-5a8b-4d8e-9b1a-2f3c4d5e6f70', 'plain', 'php', 'plain.txt', 'text/plain', 'public', 'public', 5, '[]', '[]', '[]', '[]', 2)").statement().await?;
+        let php = library.get_media(&owner, "plain").await?.pop().unwrap();
+        assert_ne!(php.id, rust.id);
+        std::fs::create_dir_all(root.path().join(format!("originals/{}", php.id)))?;
+        std::fs::write(
+            root.path().join(format!("originals/{}/plain.txt", php.id)),
+            b"plain",
+        )?;
+        for id in [rust.id, php.id] {
+            let copy = library
+                .copy_to(id, &ModelRef::new("article", 8_i64), "copied", None)
+                .await?;
+            let mut media = library.find(id).await?;
+            assert_eq!(media.custom_properties, json!({}));
+            media.set_custom_property("checked", json!(true))?;
+            let copy_id = copy.id;
+            let columns = db::query!("SELECT manipulations || custom_properties || generated_conversions || responsive_images FROM media WHERE id = {copy_id}")
+                .scalar::<String>()
+                .await?;
+            assert_eq!(columns.as_deref(), Some("[][][][]"));
+        }
         Ok::<_, laravel::Error>(())
     })
     .await?;

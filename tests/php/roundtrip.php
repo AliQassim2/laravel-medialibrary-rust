@@ -161,6 +161,13 @@ if ($operation === 'generate') {
     check(file_exists($moved->getPath()), 'PHP must find the moved original');
     check(file_exists($moved->getPath('stored')), 'PHP must find the moved conversion');
     check($moved->getCustomProperty('php_roundtrip') === true, 'Move must retain custom properties');
+    $plain = Article::findOrFail(7)->getMedia('plain')->firstWhere('file_name', 'php.txt');
+    $copied = Article::findOrFail(8)->getFirstMedia('copied');
+    check($copied !== null && file_get_contents($copied->getPath()) === 'php', 'PHP must find the Rust copy of its media');
+    foreach (['manipulations', 'custom_properties', 'generated_conversions', 'responsive_images'] as $column) {
+        $written = $app['db']->table('media')->whereIn('id', [$plain->id, $copied->id])->orderBy('id')->pluck($column)->all();
+        check($written[0] === $written[1], "Rust must copy an empty {$column} like PHP: {$written[0]} vs {$written[1]}");
+    }
     echo "PHP v11 read Rust-moved row and files after both runtimes renamed the media\n";
 } else {
     throw new InvalidArgumentException('Unknown operation');
