@@ -128,6 +128,13 @@ fn php_array(value: Value) -> Value {
     }
 }
 
+fn php_object(value: Value) -> Value {
+    match value {
+        Value::Array(items) if items.is_empty() => json!({}),
+        value => value,
+    }
+}
+
 fn timestamp(seconds: u64) -> Result<Timestamp> {
     Timestamp::from_second(
         i64::try_from(seconds).map_err(|_| Error::Invalid("timestamp overflow".into()))?,
@@ -137,7 +144,15 @@ fn timestamp(seconds: u64) -> Result<Timestamp> {
 
 impl<M: PhpMediaModel> PhpRepository<M> {
     fn decode(&self, record: M) -> Result<Media> {
-        let row: Row = serde_json::from_value(serde_json::to_value(record)?)?;
+        let mut row: Row = serde_json::from_value(serde_json::to_value(record)?)?;
+        for column in [
+            &mut row.manipulations,
+            &mut row.custom_properties,
+            &mut row.generated_conversions,
+            &mut row.responsive_images,
+        ] {
+            *column = php_object(std::mem::take(column));
+        }
         let mut media = Media {
             id: row.id,
             revision: 0,
