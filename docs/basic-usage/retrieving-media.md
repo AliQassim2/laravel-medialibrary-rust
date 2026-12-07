@@ -28,6 +28,22 @@ An empty string selects the original file. Pass a conversion name to get the loc
 
 If you need a temporary URL, use `get_temporary_url(...).await`. The final argument is the expiry time as a Unix timestamp. This only works on disks that support signed URLs. When the disk can't sign URLs, you get an error.
 
+## Loading media for many owners
+
+To load one collection for many owners, such as the rows of a listing, use `get_media_for_owners`. It runs one query per owner type. Results follow the owners' order, and owners without media get an empty list:
+
+```rust
+let listed = library
+    .get_media_for_owners(&[your_model.clone(), another_model.clone()], "images")
+    .await?;
+assert_eq!(listed[0][0].id, media.id);
+assert!(listed[1].is_empty());
+```
+
+Each result is ordered by `order_column`, then media ID, just like `get_media`. Pass `*` for every collection. Repeating an owner returns the same media list at each matching input position, without duplicating rows within those lists.
+
+Both built-in table layouts batch queries. Custom repositories inherit one query per distinct owner unless they override `Repository::get_many`. Split very large owner lists into batches that fit your database's bound-parameter limit.
+
 ## Names and filenames
 
 Every `Media` item has a `name` and a `file_name`. You can change the name and save the media like this:

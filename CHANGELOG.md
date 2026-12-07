@@ -4,6 +4,14 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 
 ## Unreleased
 
+## 0.1.6
+
+- Add `get_media_for_owners` to load a collection for many owners with one query per owner type, and an overridable `Repository::get_many` that defaults to one `get` per owner.
+- Accept `:` in file names and storage keys, as PHP's default sanitizer keeps it, so rows written by PHP with such names can be read, converted and deleted. Windows still rejects `:`.
+- Name and encode `keep_original_image_format` conversions like PHP: `jpeg` and other kept extensions are retained verbatim, and originals outside PHP's kept formats, such as BMP and TIFF, use the conversion's format (`jpg` by default) instead of their own.
+- Write empty PHP-table `manipulations`, `custom_properties`, `generated_conversions` and `responsive_images` as `[]`, as PHP's array casts do, instead of `{}`.
+- Keep repeated owners consistent for custom repositories using the batch fallback. Thanks to Mohamed Elkmeshi (@MElkmeshi) for #29, #30, #31 and #32.
+
 ## 0.1.5
 
 - Register bundled migrations on Laravel Rust 0.1 and 0.2 through Package Tools 0.1.6. Laravel 0.1.0 remains supported.

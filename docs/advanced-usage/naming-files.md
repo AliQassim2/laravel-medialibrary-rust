@@ -11,6 +11,8 @@ By default, original files keep their input filename, and conversions are named 
 {original-stem}-{conversion}.{extension}
 ```
 
+With `keep_original_image_format`, `jpg`, `jpeg`, `pjpg`, `png`, `gif`, `webp` and `avif` originals keep their extension and format, as in PHP. Other originals, such as BMP, TIFF or SVG, use the conversion's format, `jpg` by default.
+
 To pick a filename when you add a file, use `using_file_name`. To rename an existing original, use `rename_media`. Regenerate the derivatives if you want them to adopt the new basename.
 
 To change the naming policy, implement `FileNamer` and register it with `library.file_namer(...)`:
@@ -28,6 +30,8 @@ impl FileNamer for ConversionNames {
 ```
 
 You can also override `original_file_name` for new originals and `download_file_name` for ZIP entries. Return a filename, not a directory. Media Library validates generated names before writing.
+
+Filenames may contain `:`, which PHP's default sanitizer keeps. Windows rejects it, because there it selects a drive or an alternate data stream.
 
 ### Naming responsive image files
 

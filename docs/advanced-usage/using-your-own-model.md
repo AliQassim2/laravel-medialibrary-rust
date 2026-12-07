@@ -54,6 +54,8 @@ PHP-layout inserts use native creating hooks, so additional required columns mus
 
 If your application needs a different lifecycle or persistence policy, implement the public `Repository` trait and call `library.repository(...)`. Return `true` from `uses_php_paths` to derive PHP paths through the library's current strategies.
 
+`get_many` defaults to one `get` per distinct owner. Override it to load many owners in one query.
+
 ## Serializable projections
 
 If you need a data projection rather than another ORM model, embed `Media` in a serializable type:
