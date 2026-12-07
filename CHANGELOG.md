@@ -4,7 +4,10 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 
 ## Unreleased
 
+## 0.1.7
+
 - Read empty PHP-table `manipulations`, `custom_properties`, `generated_conversions` and `responsive_images` (`[]`) as empty objects, so `copy_to`, `move_media` and custom property changes work on rows with no custom properties written by PHP or by 0.1.6. They are still written as `[]`.
+- Verify copying, moving and saving custom properties on PHP-written rows through both runtimes. Thanks to Mohamed Elkmeshi (@MElkmeshi) for #35.
 
 ## 0.1.6
 

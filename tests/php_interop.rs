@@ -407,6 +407,21 @@ async fn running_php_and_rust_share_the_same_database_and_files_in_both_directio
         library
             .copy_to(plain.id, &ModelRef::new("article", 8_i64), "copied", None)
             .await?;
+        let mut moved_plain = library
+            .move_media(
+                plain.id,
+                &ModelRef::new("article", 8_i64),
+                "moved-plain",
+                None,
+            )
+            .await?;
+        assert!(matches!(
+            library.find(plain.id).await,
+            Err(Error::NotFound(_))
+        ));
+        assert_eq!(library.download(&moved_plain, "").await?.bytes, b"php");
+        moved_plain.set_custom_property("review.checked", json!(true))?;
+        library.save(&mut moved_plain).await?;
         let moved = library
             .move_media(id, &ModelRef::new("article", 8_i64), "moved", None)
             .await?;

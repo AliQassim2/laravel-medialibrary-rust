@@ -161,13 +161,17 @@ if ($operation === 'generate') {
     check(file_exists($moved->getPath()), 'PHP must find the moved original');
     check(file_exists($moved->getPath('stored')), 'PHP must find the moved conversion');
     check($moved->getCustomProperty('php_roundtrip') === true, 'Move must retain custom properties');
-    $plain = Article::findOrFail(7)->getMedia('plain')->firstWhere('file_name', 'php.txt');
+    $plain = Article::findOrFail(7)->getFirstMedia('plain');
     $copied = Article::findOrFail(8)->getFirstMedia('copied');
     check($copied !== null && file_get_contents($copied->getPath()) === 'php', 'PHP must find the Rust copy of its media');
     foreach (['manipulations', 'custom_properties', 'generated_conversions', 'responsive_images'] as $column) {
         $written = $app['db']->table('media')->whereIn('id', [$plain->id, $copied->id])->orderBy('id')->pluck($column)->all();
         check($written[0] === $written[1], "Rust must copy an empty {$column} like PHP: {$written[0]} vs {$written[1]}");
     }
+    check(Article::findOrFail(7)->getMedia('plain')->firstWhere('file_name', 'php.txt') === null, 'Moving empty PHP media must remove the source row');
+    $movedPlain = Article::findOrFail(8)->getFirstMedia('moved-plain');
+    check($movedPlain !== null && file_get_contents($movedPlain->getPath()) === 'php', 'PHP must find its empty media after Rust moves it');
+    check($movedPlain->getCustomProperty('review.checked') === true, 'PHP must read properties saved by Rust on initially empty PHP media');
     echo "PHP v11 read Rust-moved row and files after both runtimes renamed the media\n";
 } else {
     throw new InvalidArgumentException('Unknown operation');
