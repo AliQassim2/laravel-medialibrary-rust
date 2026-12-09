@@ -485,7 +485,7 @@ impl<M: PhpMediaModel> Repository for PhpRepository<M> {
     fn update<'a>(&'a self, media: &'a Media, _revision: i64) -> BoxFuture<'a, Result<u64>> {
         Box::pin(async move {
             // No revision column or invented lock token: PHP also uses last-write-wins.
-            Ok(M::media_query()
+            let updated = M::media_query()
                 .filter(M::META.key.eq(media.id))
                 .update_values(
                     Values::new()
@@ -510,7 +510,16 @@ impl<M: PhpMediaModel> Repository for PhpRepository<M> {
                         .set(M::ORDER.name(), media.order_column)
                         .set(M::UPDATED_AT.name(), timestamp(media.updated_at)?),
                 )
-                .await?)
+                .await?;
+            if updated == 0
+                && M::media_query()
+                    .filter(M::META.key.eq(media.id))
+                    .exists()
+                    .await?
+            {
+                return Ok(1);
+            }
+            Ok(updated)
         })
     }
     fn delete(&self, id: i64) -> BoxFuture<'_, Result<()>> {

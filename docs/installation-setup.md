@@ -3,14 +3,14 @@ title: Installation and setup
 weight: 4
 ---
 
-Media Library can be installed via Cargo. You need Rust 1.99+ and `laravel-rust >=0.1.0, <1.0`.
+Media Library can be installed via Cargo. You need Rust 1.99+ and `laravel-rust >=0.3.0, <1.0`. Version 0.1.8 uses Laravel Rust 0.3's concrete database types; applications staying on Laravel Rust 0.1 or 0.2 must use Media Library 0.1.7 or earlier. Existing media records need no migration.
 
 Add the crates.io dependency to your application:
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = ">=0.1.0, <1.0", features = ["database-sqlite"] }
-spatie-laravel-medialibrary = "0.1.4"
+laravel = { package = "laravel-rust", version = ">=0.3.0, <1.0", features = ["database-sqlite"] }
+spatie-laravel-medialibrary = "0.1.8"
 ```
 
 The package enables Laravel's backend-neutral `database` feature. You select the driver yourself with `database-sqlite`, `database-postgres` or `database-mysql` on your application's Laravel dependency. SQLite is only an example above, not a package requirement.
