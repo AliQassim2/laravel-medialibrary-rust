@@ -3,7 +3,7 @@ title: Requirements
 weight: 5
 ---
 
-Media Library requires **Rust 1.99+** and `laravel-rust >=0.1.0, <1.0`. The crate uses edition 2024. If you build with SQLite, you also need a C compiler.
+Media Library requires **Rust 1.99+** and `laravel-rust >=0.3.0, <1.0`. The crate uses edition 2024. If you build with SQLite, you also need a C compiler.
 
 Basic still-image operations run in process through `spatie-image = 0.1.0`, with AVIF encoding enabled. The decoder applies EXIF orientation. It limits each axis to 32,768 pixels, the whole image to 64 million pixels, and allocation to 256 MiB.
 

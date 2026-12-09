@@ -4,6 +4,13 @@ All notable changes to `spatie-laravel-medialibrary` will be documented in this 
 
 ## Unreleased
 
+## 0.1.8 - 2026-12-09
+
+- Support Laravel Rust 0.3 and require Package Tools 0.1.8 for its unified database migrations.
+- Keep unchanged PHP media rows writable with the new database driver's affected-row counts.
+- Update yanked lockfile dependencies.
+- Thanks to Mohamed Elkmeshi (@MElkmeshi) for the Laravel Rust 0.3 support.
+
 ## 0.1.7
 
 - Read empty PHP-table `manipulations`, `custom_properties`, `generated_conversions` and `responsive_images` (`[]`) as empty objects, so `copy_to`, `move_media` and custom property changes work on rows with no custom properties written by PHP or by 0.1.6. They are still written as `[]`.
